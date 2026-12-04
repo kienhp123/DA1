@@ -40,9 +40,11 @@ import {
   Project,
   Task,
   TaskStatus,
+  TaskViewMode,
   UserRole,
 } from './types';
 import {
+  getCurrentMonthISO,
   getTodayISO,
   MEMBER_COLORS,
   validateWorkspaceImport,
@@ -132,6 +134,12 @@ export default function App() {
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
   const [tasksInitialMemberFilter, setTasksInitialMemberFilter] =
     useState<string>('all');
+  const [tasksInitialStatusFilter, setTasksInitialStatusFilter] =
+    useState<string>('all');
+  const [tasksInitialMonthFilter, setTasksInitialMonthFilter] =
+    useState<string>(() => getCurrentMonthISO());
+  const [tasksInitialViewMode, setTasksInitialViewMode] =
+    useState<TaskViewMode>('kanban');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [changePasswordOpen, setChangePasswordOpen] = useState(false);
 
@@ -382,6 +390,9 @@ export default function App() {
     setSelectedProjectId(projectId);
     if (section !== 'tasks') {
       setTasksInitialMemberFilter('all');
+      setTasksInitialStatusFilter('all');
+      setTasksInitialMonthFilter(getCurrentMonthISO());
+      setTasksInitialViewMode('kanban');
     }
   };
 
@@ -390,8 +401,36 @@ export default function App() {
     setSelectedProjectId(projectId);
   };
 
-  const handleJumpToTasksWithMember = (memberId: string) => {
+  const handleOpenProjects = () => {
+    setActiveSection('projects');
+    setSelectedProjectId(null);
+  };
+
+  const handleOpenTeam = () => {
+    setActiveSection('team');
+    setSelectedProjectId(null);
+  };
+
+  const handleOpenTasks = (
+    statusFilter = 'all',
+    monthFilter = getCurrentMonthISO()
+  ) => {
+    setTasksInitialMemberFilter('all');
+    setTasksInitialStatusFilter(statusFilter);
+    setTasksInitialMonthFilter(monthFilter);
+    setTasksInitialViewMode('matrix');
+    setSelectedProjectId(null);
+    setActiveSection('tasks');
+  };
+
+  const handleJumpToTasksWithMember = (
+    memberId: string,
+    monthFilter = getCurrentMonthISO()
+  ) => {
     setTasksInitialMemberFilter(memberId);
+    setTasksInitialStatusFilter('all');
+    setTasksInitialMonthFilter(monthFilter);
+    setTasksInitialViewMode('matrix');
     setSelectedProjectId(null);
     setActiveSection('tasks');
   };
@@ -809,7 +848,11 @@ export default function App() {
                 onEditTask={(task) => setTaskModalState({ open: true, task })}
                 onCreateTask={() => setTaskModalState({ open: true, task: null })}
                 onOpenProject={handleOpenProject}
+                onOpenProjects={handleOpenProjects}
+                onOpenTeam={handleOpenTeam}
+                onOpenTasks={handleOpenTasks}
                 onJumpToTasksWithMember={handleJumpToTasksWithMember}
+                onExportNotify={showToast}
               />
             )}
 
@@ -820,16 +863,19 @@ export default function App() {
                     Quản lý công việc
                   </h1>
                   <p className="mt-1 text-sm text-slate-500">
-                    Chuyển đổi linh hoạt giữa bảng Kanban và Ma trận theo Dự án hoặc Nhân sự.
+                    Lọc công việc theo tháng, chuyển đổi Kanban hoặc Ma trận theo Dự án / Nhân sự và xuất kế hoạch PDF.
                   </p>
                 </div>
 
                 <TasksWorkspace
-                  key={`global-tasks-${tasksInitialMemberFilter}`}
+                  key={`global-tasks-${tasksInitialMemberFilter}-${tasksInitialStatusFilter}-${tasksInitialMonthFilter}-${tasksInitialViewMode}`}
                   tasks={tasks}
                   projects={projects}
                   members={members}
                   initialAssigneeFilter={tasksInitialMemberFilter}
+                  initialStatusFilter={tasksInitialStatusFilter}
+                  initialMonthFilter={tasksInitialMonthFilter}
+                  initialViewMode={tasksInitialViewMode}
                   readOnly={!canEditWork}
                   onChangeTaskStatus={handleChangeTaskStatus}
                   onEditTask={(task) => setTaskModalState({ open: true, task })}
@@ -842,6 +888,7 @@ export default function App() {
                     })
                   }
                   onOpenProject={handleOpenProject}
+                  onExportNotify={showToast}
                 />
               </div>
             )}
@@ -887,6 +934,7 @@ export default function App() {
                     defaultStatus: defaults?.status,
                   })
                 }
+                onExportNotify={showToast}
               />
             )}
 
@@ -902,6 +950,7 @@ export default function App() {
                 }
                 onDeleteMember={handleRequestDeleteMember}
                 onViewMemberTasks={handleJumpToTasksWithMember}
+                onExportNotify={showToast}
               />
             )}
 

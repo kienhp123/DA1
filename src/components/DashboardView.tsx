@@ -3,18 +3,28 @@ import {
   AlertTriangle,
   ArrowUpRight,
   CheckCircle2,
+  FileDown,
   FolderKanban,
   Layers,
+  Loader2,
   RotateCcw,
 } from 'lucide-react';
 import { Member, Project, Task, TaskStatus } from '../types';
 import {
   calculateProjectProgress,
   formatDateVN,
+  formatMonthVN,
+  getCurrentMonthISO,
   isTaskOverdue,
+  matchesMonthFilter,
   TASK_STATUSES,
 } from '../utils/formatters';
+import {
+  exportAllMembersPlansPdf,
+  exportMemberPlanPdf,
+} from '../utils/pdfExport';
 import { Avatar } from './Avatar';
+import { MonthFilterControl } from './MonthFilterControl';
 import {
   InlineStatusSelect,
   OverdueTag,
@@ -31,7 +41,11 @@ interface DashboardViewProps {
   onEditTask: (task: Task) => void;
   onCreateTask: () => void;
   onOpenProject: (projectId: string) => void;
-  onJumpToTasksWithMember: (memberId: string) => void;
+  onOpenProjects: () => void;
+  onOpenTeam: () => void;
+  onOpenTasks: (statusFilter?: string, monthFilter?: string) => void;
+  onJumpToTasksWithMember: (memberId: string, monthFilter?: string) => void;
+  onExportNotify?: (text: string, type?: 'success' | 'error') => void;
 }
 
 export const DashboardView: React.FC<DashboardViewProps> = ({
@@ -43,11 +57,18 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onEditTask,
   onCreateTask,
   onOpenProject,
+  onOpenProjects,
+  onOpenTeam,
+  onOpenTasks,
   onJumpToTasksWithMember,
+  onExportNotify,
 }) => {
+  const currentMonth = getCurrentMonthISO();
+  const [filterMonth, setFilterMonth] = useState<string>(currentMonth);
   const [filterProjectId, setFilterProjectId] = useState<string>('all');
   const [filterAssigneeId, setFilterAssigneeId] = useState<string>('all');
   const [filterStatus, setFilterStatus] = useState<string>('all');
+  const [exportingKey, setExportingKey] = useState<string | null>(null);
 
   const memberMap = useMemo(() => {
     const map = new Map<string, Member>();
@@ -61,26 +82,36 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     return map;
   }, [projects]);
 
+  const monthTasks = useMemo(
+    () => tasks.filter((t) => matchesMonthFilter(t, filterMonth)),
+    [tasks, filterMonth]
+  );
+
   const filteredTasks = useMemo(() => {
-    return tasks.filter((task) => {
+    return monthTasks.filter((task) => {
       if (filterProjectId !== 'all' && task.projectId !== filterProjectId) return false;
       if (filterAssigneeId !== 'all' && task.assigneeId !== filterAssigneeId) return false;
       if (filterStatus !== 'all' && task.status !== filterStatus) return false;
       return true;
     });
-  }, [tasks, filterProjectId, filterAssigneeId, filterStatus]);
+  }, [monthTasks, filterProjectId, filterAssigneeId, filterStatus]);
 
   const kpis = useMemo(() => {
-    const activeTasks = tasks.filter((t) => t.status !== 'Hoàn thành');
-    const completedTasks = tasks.filter((t) => t.status === 'Hoàn thành');
-    const overdueTasks = tasks.filter((t) => isTaskOverdue(t));
-    const inProgressCount = tasks.filter((t) => t.status === 'Đang thực hiện').length;
-    const reviewCount = tasks.filter((t) => t.status === 'Chờ duyệt').length;
+    const activeTasks = monthTasks.filter((t) => t.status !== 'Hoàn thành');
+    const completedTasks = monthTasks.filter((t) => t.status === 'Hoàn thành');
+    const overdueTasks = monthTasks.filter((t) => isTaskOverdue(t));
+    const inProgressCount = monthTasks.filter(
+      (t) => t.status === 'Đang thực hiện'
+    ).length;
+    const reviewCount = monthTasks.filter((t) => t.status === 'Chờ duyệt').length;
     const completionRate =
-      tasks.length > 0 ? Math.round((completedTasks.length / tasks.length) * 100) : 0;
+      monthTasks.length > 0
+        ? Math.round((completedTasks.length / monthTasks.length) * 100)
+        : 0;
 
     return {
       totalProjects: projects.length,
+      monthTotal: monthTasks.length,
       activeCount: activeTasks.length,
       inProgressCount,
       reviewCount,
@@ -88,11 +119,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       completionRate,
       overdueCount: overdueTasks.length,
     };
-  }, [projects, tasks]);
+  }, [projects, monthTasks]);
 
   const workloadRows = useMemo(() => {
-    // Respect Project & Status filters in workload table if selected
-    const baseTasks = tasks.filter((t) => {
+    const baseTasks = monthTasks.filter((t) => {
       if (filterProjectId !== 'all' && t.projectId !== filterProjectId) return false;
       if (filterStatus !== 'all' && t.status !== filterStatus) return false;
       return true;
@@ -119,18 +149,21 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         };
       })
       .sort((a, b) => b.active - a.active || b.total - a.total);
-  }, [members, tasks, filterProjectId, filterStatus]);
+  }, [members, monthTasks, filterProjectId, filterStatus]);
 
   const hasFilters =
-    filterProjectId !== 'all' || filterAssigneeId !== 'all' || filterStatus !== 'all';
+    filterMonth !== currentMonth ||
+    filterProjectId !== 'all' ||
+    filterAssigneeId !== 'all' ||
+    filterStatus !== 'all';
 
   const resetFilters = () => {
+    setFilterMonth(currentMonth);
     setFilterProjectId('all');
     setFilterAssigneeId('all');
     setFilterStatus('all');
   };
 
-  // Sort filtered tasks: overdue first, then priority Cao -> Trung bình -> Thấp, then due date
   const sortedFilteredTasks = useMemo(() => {
     const priorityRank = { Cao: 0, 'Trung bình': 1, Thấp: 2 };
     return [...filteredTasks].sort((a, b) => {
@@ -149,32 +182,89 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     });
   }, [filteredTasks]);
 
+  const handleExportMemberPdf = async (
+    e: React.MouseEvent,
+    member: Member
+  ) => {
+    e.stopPropagation();
+    if (exportingKey) return;
+    setExportingKey(member.id);
+    try {
+      const fileName = await exportMemberPlanPdf({
+        member,
+        tasks,
+        projects,
+        monthFilter: filterMonth,
+      });
+      onExportNotify?.(`Đã xuất PDF kế hoạch cho ${member.name} (${fileName}).`);
+    } catch (err) {
+      onExportNotify?.(
+        err instanceof Error ? err.message : 'Không thể xuất tệp PDF.',
+        'error'
+      );
+    } finally {
+      setExportingKey(null);
+    }
+  };
+
+  const handleExportAllPdf = async () => {
+    if (exportingKey || members.length === 0) return;
+    setExportingKey('all');
+    try {
+      const fileName = await exportAllMembersPlansPdf({
+        members,
+        tasks,
+        projects,
+        monthFilter: filterMonth,
+      });
+      onExportNotify?.(
+        `Đã xuất kế hoạch PDF cho ${members.length} nhân sự (${fileName}).`
+      );
+    } catch (err) {
+      onExportNotify?.(
+        err instanceof Error ? err.message : 'Không thể xuất tệp PDF.',
+        'error'
+      );
+    } finally {
+      setExportingKey(null);
+    }
+  };
+
+  const periodLabel = formatMonthVN(filterMonth);
+
   return (
     <div className="space-y-6">
       {/* Page Intro */}
-      <div className="flex flex-col gap-1 sm:flex-row sm:items-end sm:justify-between">
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-slate-900">
             Tổng quan điều hành
           </h1>
           <p className="mt-1 text-sm text-slate-500">
-            Theo dõi tiến độ dự án, công việc trọng tâm và phân bổ khối lượng theo từng nhân sự.
+            Theo dõi tiến độ dự án, công việc theo tháng và phân bổ khối lượng từng nhân sự.
           </p>
         </div>
         <div className="text-xs text-slate-500 tabular-nums">
-          Cập nhật ngày {formatDateVN(new Date().toISOString().slice(0, 10))}
+          Kỳ đang xem: <strong className="text-slate-800">{periodLabel}</strong> · Cập nhật{' '}
+          {formatDateVN(new Date().toISOString().slice(0, 10))}
         </div>
       </div>
 
-      {/* KPI Strip — Single unified hairline container */}
+      {/* KPI Strip */}
       <section
         aria-label="Chỉ số tổng quan"
-        className="grid grid-cols-1 divide-y divide-slate-200 rounded-xl border border-slate-200 bg-white sm:grid-cols-2 sm:divide-y-0 sm:divide-x lg:grid-cols-4"
+        className="grid grid-cols-1 divide-y divide-slate-200 rounded-xl border border-slate-200 bg-white overflow-hidden sm:grid-cols-2 sm:divide-y-0 sm:divide-x lg:grid-cols-4"
       >
-        <div className="p-5">
+        <button
+          type="button"
+          onClick={onOpenProjects}
+          className="group p-5 text-left transition-colors hover:bg-slate-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-600"
+        >
           <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-            <span>Tổng số dự án</span>
-            <FolderKanban className="h-4 w-4 text-slate-400" />
+            <span className="group-hover:text-blue-600 transition-colors">
+              Tổng số dự án
+            </span>
+            <FolderKanban className="h-4 w-4 text-slate-400 group-hover:text-blue-600 transition-colors" />
           </div>
           <div className="mt-2.5 flex items-baseline gap-2">
             <span className="text-3xl font-bold tracking-tight text-slate-900 tabular-nums">
@@ -182,14 +272,23 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </span>
             <span className="text-xs text-slate-500">dự án</span>
           </div>
-          <p className="mt-2 text-xs text-slate-500 tabular-nums">
-            {tasks.length} đầu việc trên toàn bộ dự án
+          <p className="mt-2 flex items-center justify-between gap-2 text-xs text-slate-500 tabular-nums">
+            <span>
+              {kpis.monthTotal} việc trong {periodLabel}
+            </span>
+            <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-slate-400 group-hover:text-blue-600 transition-colors" />
           </p>
-        </div>
+        </button>
 
-        <div className="p-5 sm:border-t lg:border-t-0 border-slate-200">
+        <button
+          type="button"
+          onClick={() => onOpenTasks('all', filterMonth)}
+          className="group p-5 text-left sm:border-t lg:border-t-0 border-slate-200 transition-colors hover:bg-slate-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-600"
+        >
           <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-            <span>Công việc đang xử lý</span>
+            <span className="group-hover:text-blue-600 transition-colors">
+              Công việc đang xử lý
+            </span>
             <Layers className="h-4 w-4 text-blue-600" />
           </div>
           <div className="mt-2.5 flex items-baseline gap-2">
@@ -198,14 +297,23 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </span>
             <span className="text-xs text-slate-500">chưa xong</span>
           </div>
-          <p className="mt-2 text-xs text-slate-500 tabular-nums">
-            {kpis.inProgressCount} đang thực hiện · {kpis.reviewCount} chờ duyệt
+          <p className="mt-2 flex items-center justify-between gap-2 text-xs text-slate-500 tabular-nums">
+            <span>
+              {kpis.inProgressCount} đang thực hiện · {kpis.reviewCount} chờ duyệt
+            </span>
+            <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-slate-400 group-hover:text-blue-600 transition-colors" />
           </p>
-        </div>
+        </button>
 
-        <div className="p-5 sm:border-t lg:border-t-0 border-slate-200">
+        <button
+          type="button"
+          onClick={() => onOpenTasks('Hoàn thành', filterMonth)}
+          className="group p-5 text-left sm:border-t lg:border-t-0 border-slate-200 transition-colors hover:bg-slate-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-600"
+        >
           <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-            <span>Đã hoàn thành</span>
+            <span className="group-hover:text-blue-600 transition-colors">
+              Đã hoàn thành
+            </span>
             <CheckCircle2 className="h-4 w-4 text-emerald-600" />
           </div>
           <div className="mt-2.5 flex items-baseline gap-2">
@@ -216,14 +324,21 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               ({kpis.completionRate}%)
             </span>
           </div>
-          <p className="mt-2 text-xs text-slate-500">
-            Tỉ lệ hoàn thành chung toàn đội
+          <p className="mt-2 flex items-center justify-between gap-2 text-xs text-slate-500">
+            <span>Tỉ lệ hoàn thành trong {periodLabel}</span>
+            <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-slate-400 group-hover:text-blue-600 transition-colors" />
           </p>
-        </div>
+        </button>
 
-        <div className="p-5 sm:border-t lg:border-t-0 border-slate-200">
+        <button
+          type="button"
+          onClick={() => onOpenTasks('all', filterMonth)}
+          className="group p-5 text-left sm:border-t lg:border-t-0 border-slate-200 transition-colors hover:bg-slate-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-600"
+        >
           <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-            <span>Công việc quá hạn</span>
+            <span className="group-hover:text-blue-600 transition-colors">
+              Công việc quá hạn
+            </span>
             <AlertTriangle
               className={`h-4 w-4 ${
                 kpis.overdueCount > 0 ? 'text-rose-600' : 'text-slate-400'
@@ -240,12 +355,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </span>
             <span className="text-xs text-slate-500">việc</span>
           </div>
-          <p className="mt-2 text-xs text-slate-500">
-            {kpis.overdueCount > 0
-              ? 'Cần ưu tiên xử lý hoặc dời hạn'
-              : 'Tất cả công việc đang đúng tiến độ'}
+          <p className="mt-2 flex items-center justify-between gap-2 text-xs text-slate-500">
+            <span>
+              {kpis.overdueCount > 0
+                ? 'Cần ưu tiên xử lý hoặc dời hạn'
+                : 'Đúng tiến độ trong kỳ này'}
+            </span>
+            <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-slate-400 group-hover:text-blue-600 transition-colors" />
           </p>
-        </div>
+        </button>
       </section>
 
       {/* Quick Filter Bar */}
@@ -254,9 +372,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3"
       >
         <div className="flex flex-wrap items-center gap-2.5">
-          <span className="text-xs font-semibold text-slate-600 mr-1">
-            Lọc nhanh:
+          <span className="text-xs font-semibold text-slate-600 mr-0.5">
+            Lọc theo tháng &amp; tiêu chí:
           </span>
+
+          <MonthFilterControl value={filterMonth} onChange={setFilterMonth} />
 
           <select
             aria-label="Lọc theo dự án"
@@ -307,14 +427,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               className="inline-flex h-9 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition-colors whitespace-nowrap"
             >
               <RotateCcw className="h-3.5 w-3.5" />
-              <span>Xóa bộ lọc</span>
+              <span>Đặt lại mặc định</span>
             </button>
           )}
         </div>
 
         <div className="text-xs text-slate-500 tabular-nums">
-          Hiển thị <span className="font-semibold text-slate-900">{filteredTasks.length}</span> /{' '}
-          {tasks.length} công việc
+          Hiển thị{' '}
+          <span className="font-semibold text-slate-900">{filteredTasks.length}</span> /{' '}
+          {monthTasks.length} việc ({periodLabel})
         </div>
       </section>
 
@@ -322,13 +443,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
         {/* Workload by Member */}
         <section className="xl:col-span-8 rounded-xl border border-slate-200 bg-white overflow-hidden">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-5 py-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-4">
             <div>
               <h2 className="text-base font-semibold text-slate-900">
-                Khối lượng công việc theo nhân sự
+                Công việc theo nhân sự ({periodLabel})
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                Phân bổ đầu việc và trạng thái hiện tại của từng thành viên
+                Bấm vào nhân sự để xem việc trong kỳ hoặc xuất kế hoạch cá nhân ra PDF
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-500">
@@ -341,6 +462,29 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   <span>{status}</span>
                 </span>
               ))}
+              {members.length > 0 && (
+                <button
+                  type="button"
+                  onClick={handleExportAllPdf}
+                  disabled={exportingKey !== null}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap"
+                >
+                  {exportingKey === 'all' ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin text-blue-600" />
+                  ) : (
+                    <FileDown className="h-3.5 w-3.5 text-blue-600" />
+                  )}
+                  <span>Xuất PDF tất cả</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={onOpenTeam}
+                className="inline-flex items-center gap-1 text-xs font-medium text-blue-600 hover:text-blue-700 whitespace-nowrap"
+              >
+                <span>Quản lý nhân sự</span>
+                <ArrowUpRight className="h-3.5 w-3.5" />
+              </button>
             </div>
           </div>
 
@@ -354,45 +498,43 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 <thead>
                   <tr className="border-b border-slate-200 bg-slate-50/70 text-xs font-medium text-slate-500">
                     <th className="py-2.5 pl-5 pr-3">Nhân sự</th>
-                    <th className="py-2.5 px-3 w-44">Phân bổ trạng thái</th>
+                    <th className="py-2.5 px-3 w-40">Phân bổ trạng thái</th>
                     <th className="py-2.5 px-2.5 text-right tabular-nums">Tổng</th>
                     <th className="py-2.5 px-2.5 text-right tabular-nums">Cần làm</th>
                     <th className="py-2.5 px-2.5 text-right tabular-nums">Đang làm</th>
                     <th className="py-2.5 px-2.5 text-right tabular-nums">Chờ duyệt</th>
                     <th className="py-2.5 px-2.5 text-right tabular-nums">Xong</th>
-                    <th className="py-2.5 pl-2.5 pr-5 text-right tabular-nums">Quá hạn</th>
+                    <th className="py-2.5 px-2.5 text-right tabular-nums">Quá hạn</th>
+                    <th className="py-2.5 pl-2.5 pr-5 text-right">Kế hoạch</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-sm">
                   {workloadRows.map((row) => {
                     const isSelected = filterAssigneeId === row.member.id;
+                    const isExportingRow = exportingKey === row.member.id;
                     return (
                       <tr
                         key={row.member.id}
-                        className={`transition-colors hover:bg-slate-50 ${
+                        onClick={() =>
+                          onJumpToTasksWithMember(row.member.id, filterMonth)
+                        }
+                        className={`group cursor-pointer transition-colors hover:bg-slate-50 ${
                           isSelected ? 'bg-blue-50/50' : ''
                         }`}
+                        title={`Xem danh sách công việc của ${row.member.name} trong ${periodLabel}`}
                       >
                         <td className="py-3 pl-5 pr-3">
-                          <div className="flex items-center gap-2.5 min-w-[180px]">
+                          <div className="flex items-center gap-2.5 min-w-[170px]">
                             <Avatar
                               name={row.member.name}
                               color={row.member.color}
                               size="md"
                             />
                             <div className="min-w-0">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setFilterAssigneeId(
-                                    isSelected ? 'all' : row.member.id
-                                  )
-                                }
-                                className="block truncate font-medium text-slate-900 hover:text-blue-600 text-left"
-                                title="Lọc bảng công việc bên dưới theo nhân sự này"
-                              >
-                                {row.member.name}
-                              </button>
+                              <span className="flex items-center gap-1 truncate font-medium text-slate-900 group-hover:text-blue-600 transition-colors">
+                                <span className="truncate">{row.member.name}</span>
+                                <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-slate-300 group-hover:text-blue-600 transition-colors" />
+                              </span>
                               <span className="block truncate text-xs text-slate-500">
                                 {row.member.role}
                               </span>
@@ -451,7 +593,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                         <td className="py-3 px-2.5 text-right text-emerald-700 tabular-nums">
                           {row.done}
                         </td>
-                        <td className="py-3 pl-2.5 pr-5 text-right tabular-nums">
+                        <td className="py-3 px-2.5 text-right tabular-nums">
                           {row.overdue > 0 ? (
                             <span className="font-semibold text-rose-700">
                               {row.overdue}
@@ -459,6 +601,25 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                           ) : (
                             <span className="text-slate-400">0</span>
                           )}
+                        </td>
+                        <td
+                          className="py-3 pl-2.5 pr-5 text-right whitespace-nowrap"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <button
+                            type="button"
+                            onClick={(e) => handleExportMemberPdf(e, row.member)}
+                            disabled={exportingKey !== null}
+                            className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700 disabled:opacity-50 transition-colors"
+                            title={`Xuất kế hoạch PDF của ${row.member.name}`}
+                          >
+                            {isExportingRow ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin text-blue-600" />
+                            ) : (
+                              <FileDown className="h-3.5 w-3.5 text-blue-600" />
+                            )}
+                            <span>PDF</span>
+                          </button>
                         </td>
                       </tr>
                     );
@@ -471,13 +632,23 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
         {/* Project Progress Summary */}
         <section className="xl:col-span-4 rounded-xl border border-slate-200 bg-white flex flex-col">
-          <div className="border-b border-slate-200 px-5 py-4">
-            <h2 className="text-base font-semibold text-slate-900">
-              Tiến độ dự án
-            </h2>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Tự động tính theo tỉ lệ đầu việc hoàn thành
-            </p>
+          <div className="flex items-start justify-between gap-2 border-b border-slate-200 px-5 py-4">
+            <div>
+              <h2 className="text-base font-semibold text-slate-900">
+                Tiến độ dự án
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Tự động tính theo tỉ lệ đầu việc hoàn thành
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={onOpenProjects}
+              className="inline-flex items-center gap-1 text-xs font-medium text-blue-600 hover:text-blue-700 whitespace-nowrap shrink-0 mt-0.5"
+            >
+              <span>Xem tất cả</span>
+              <ArrowUpRight className="h-3.5 w-3.5" />
+            </button>
           </div>
 
           <div className="divide-y divide-slate-100 flex-1">
@@ -539,7 +710,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-5 py-4">
           <div>
             <h2 className="text-base font-semibold text-slate-900">
-              Danh sách công việc trọng tâm
+              Danh sách công việc ({periodLabel})
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
               Ưu tiên hiển thị công việc quá hạn và độ ưu tiên cao lên đầu
@@ -548,7 +719,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           {filterAssigneeId !== 'all' && (
             <button
               type="button"
-              onClick={() => onJumpToTasksWithMember(filterAssigneeId)}
+              onClick={() =>
+                onJumpToTasksWithMember(filterAssigneeId, filterMonth)
+              }
               className="text-xs font-medium text-blue-600 hover:text-blue-700 whitespace-nowrap"
             >
               Mở trong bảng Công việc &rarr;
@@ -559,16 +732,25 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         {sortedFilteredTasks.length === 0 ? (
           <div className="px-5 py-12 text-center">
             <p className="text-sm font-medium text-slate-700">
-              Không tìm thấy công việc phù hợp với bộ lọc hiện tại.
+              Không tìm thấy công việc phù hợp trong {periodLabel}.
             </p>
-            <div className="mt-3 flex items-center justify-center gap-2">
+            <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
+              {filterMonth !== 'all' && (
+                <button
+                  type="button"
+                  onClick={() => setFilterMonth('all')}
+                  className="rounded-lg border border-blue-200 bg-blue-50 px-3.5 py-2 text-xs font-medium text-blue-700 hover:bg-blue-100"
+                >
+                  Xem tất cả các tháng
+                </button>
+              )}
               {hasFilters ? (
                 <button
                   type="button"
                   onClick={resetFilters}
                   className="rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
                 >
-                  Xóa bộ lọc
+                  Đặt lại bộ lọc
                 </button>
               ) : !readOnly ? (
                 <button
@@ -576,7 +758,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   onClick={onCreateTask}
                   className="rounded-lg bg-blue-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-blue-700"
                 >
-                  Tạo công việc đầu tiên
+                  Tạo công việc mới
                 </button>
               ) : null}
             </div>

@@ -22,6 +22,7 @@ interface ProjectWorkspaceViewProps {
   onChangeTaskStatus: (taskId: string, status: TaskStatus) => void;
   onEditTask: (task: Task) => void;
   onCreateTask: (defaults?: { projectId?: string; status?: TaskStatus }) => void;
+  onExportNotify?: (text: string, type?: 'success' | 'error') => void;
 }
 
 export const ProjectWorkspaceView: React.FC<ProjectWorkspaceViewProps> = ({
@@ -37,6 +38,7 @@ export const ProjectWorkspaceView: React.FC<ProjectWorkspaceViewProps> = ({
   onChangeTaskStatus,
   onEditTask,
   onCreateTask,
+  onExportNotify,
 }) => {
   const manager = useMemo(
     () => members.find((m) => m.id === project.managerId),
@@ -196,6 +198,7 @@ export const ProjectWorkspaceView: React.FC<ProjectWorkspaceViewProps> = ({
         onChangeTaskStatus={onChangeTaskStatus}
         onEditTask={onEditTask}
         onCreateTask={onCreateTask}
+        onExportNotify={onExportNotify}
       />
     </div>
   );

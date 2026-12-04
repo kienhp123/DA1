@@ -28,6 +28,45 @@ export function getTodayISO(): string {
   return `${year}-${month}-${day}`;
 }
 
+export function getCurrentMonthISO(): string {
+  const now = new Date();
+  const year = now.getFullYear();
+  const month = String(now.getMonth() + 1).padStart(2, '0');
+  return `${year}-${month}`;
+}
+
+export function shiftMonthISO(monthIso: string, deltaMonths: number): string {
+  const base = /^\d{4}-\d{2}$/.test(monthIso) ? monthIso : getCurrentMonthISO();
+  const [yStr, mStr] = base.split('-');
+  const date = new Date(Number(yStr), Number(mStr) - 1 + deltaMonths, 1);
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  return `${year}-${month}`;
+}
+
+export function formatMonthVN(monthIso: string): string {
+  if (!monthIso || monthIso === 'all') return 'Tất cả các tháng';
+  const parts = monthIso.split('-');
+  if (parts.length !== 2) return monthIso;
+  return `Tháng ${Number(parts[1])}/${parts[0]}`;
+}
+
+export function matchesMonthFilter(task: Task, monthFilter: string): boolean {
+  if (!monthFilter || monthFilter === 'all') return true;
+  if (!task.dueDate) return false;
+  return task.dueDate.startsWith(monthFilter);
+}
+
+export function slugifyFilename(input: string): string {
+  return input
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'D')
+    .replace(/[^a-zA-Z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '') || 'nhan-su';
+}
+
 export function formatDateVN(dateStr: string): string {
   if (!dateStr) return '—';
   const parts = dateStr.split('-');

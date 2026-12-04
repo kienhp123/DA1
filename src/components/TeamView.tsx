@@ -1,8 +1,26 @@
 import React, { useMemo, useState } from 'react';
-import { Mail, Pencil, Plus, Search, Trash2 } from 'lucide-react';
+import {
+  FileDown,
+  Loader2,
+  Mail,
+  Pencil,
+  Plus,
+  Search,
+  Trash2,
+} from 'lucide-react';
 import { Member, Project, Task } from '../types';
-import { isTaskOverdue } from '../utils/formatters';
+import {
+  formatMonthVN,
+  getCurrentMonthISO,
+  isTaskOverdue,
+  matchesMonthFilter,
+} from '../utils/formatters';
+import {
+  exportAllMembersPlansPdf,
+  exportMemberPlanPdf,
+} from '../utils/pdfExport';
 import { Avatar } from './Avatar';
+import { MonthFilterControl } from './MonthFilterControl';
 
 interface TeamViewProps {
   members: Member[];
@@ -12,7 +30,8 @@ interface TeamViewProps {
   onAddMember: () => void;
   onEditMember: (member: Member) => void;
   onDeleteMember: (member: Member) => void;
-  onViewMemberTasks: (memberId: string) => void;
+  onViewMemberTasks: (memberId: string, monthFilter: string) => void;
+  onExportNotify?: (text: string, type?: 'success' | 'error') => void;
 }
 
 export const TeamView: React.FC<TeamViewProps> = ({
@@ -24,8 +43,13 @@ export const TeamView: React.FC<TeamViewProps> = ({
   onEditMember,
   onDeleteMember,
   onViewMemberTasks,
+  onExportNotify,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
+  const [monthFilter, setMonthFilter] = useState<string>(() =>
+    getCurrentMonthISO()
+  );
+  const [exportingKey, setExportingKey] = useState<string | null>(null);
 
   const filteredMembers = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -38,19 +62,72 @@ export const TeamView: React.FC<TeamViewProps> = ({
     );
   }, [members, searchQuery]);
 
+  const monthTasks = useMemo(
+    () => tasks.filter((t) => matchesMonthFilter(t, monthFilter)),
+    [tasks, monthFilter]
+  );
+
+  const handleExportMemberPdf = async (member: Member) => {
+    if (exportingKey) return;
+    setExportingKey(member.id);
+    try {
+      const fileName = await exportMemberPlanPdf({
+        member,
+        tasks,
+        projects,
+        monthFilter,
+      });
+      onExportNotify?.(`Đã xuất PDF kế hoạch cho ${member.name} (${fileName}).`);
+    } catch (err) {
+      onExportNotify?.(
+        err instanceof Error ? err.message : 'Không thể xuất tệp PDF.',
+        'error'
+      );
+    } finally {
+      setExportingKey(null);
+    }
+  };
+
+  const handleExportAllPdf = async () => {
+    if (exportingKey || filteredMembers.length === 0) return;
+    setExportingKey('all');
+    try {
+      const fileName = await exportAllMembersPlansPdf({
+        members: filteredMembers,
+        tasks,
+        projects,
+        monthFilter,
+      });
+      onExportNotify?.(
+        `Đã xuất kế hoạch PDF cho ${filteredMembers.length} nhân sự (${fileName}).`
+      );
+    } catch (err) {
+      onExportNotify?.(
+        err instanceof Error ? err.message : 'Không thể xuất tệp PDF.',
+        'error'
+      );
+    } finally {
+      setExportingKey(null);
+    }
+  };
+
+  const periodLabel = formatMonthVN(monthFilter);
+
   return (
     <div className="space-y-6">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+      <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-slate-900">
             Quản lý nhân sự
           </h1>
           <p className="mt-1 text-sm text-slate-500">
-            Danh sách thành viên tham gia dự án và khối lượng công việc đang đảm nhiệm.
+            Theo dõi khối lượng công việc trong {periodLabel} và xuất kế hoạch từng nhân sự ra file PDF.
           </p>
         </div>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <MonthFilterControl value={monthFilter} onChange={setMonthFilter} />
+
           <div className="relative">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
             <input
@@ -58,9 +135,26 @@ export const TeamView: React.FC<TeamViewProps> = ({
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Tìm tên, chức vụ, email..."
-              className="h-9 w-full sm:w-64 rounded-lg border border-slate-200 bg-white pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none"
+              className="h-9 w-full sm:w-56 rounded-lg border border-slate-200 bg-white pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none"
             />
           </div>
+
+          {filteredMembers.length > 0 && (
+            <button
+              type="button"
+              onClick={handleExportAllPdf}
+              disabled={exportingKey !== null}
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3.5 text-xs font-medium text-blue-700 hover:bg-blue-100 disabled:opacity-50 whitespace-nowrap shrink-0"
+            >
+              {exportingKey === 'all' ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <FileDown className="h-3.5 w-3.5" />
+              )}
+              <span>Xuất PDF tất cả</span>
+            </button>
+          )}
+
           {canManageTeam && (
             <button
               type="button"
@@ -101,7 +195,8 @@ export const TeamView: React.FC<TeamViewProps> = ({
                   <th className="py-3 pl-5 pr-3">Thành viên</th>
                   <th className="py-3 px-3">Chức vụ / Vai trò</th>
                   <th className="py-3 px-3">Email</th>
-                  <th className="py-3 px-3 text-right tabular-nums">Dự án quản lý</th>
+                  <th className="py-3 px-3 text-right tabular-nums">Dự án QL</th>
+                  <th className="py-3 px-3 text-right tabular-nums">Tổng việc</th>
                   <th className="py-3 px-3 text-right tabular-nums">Đang xử lý</th>
                   <th className="py-3 px-3 text-right tabular-nums">Hoàn thành</th>
                   <th className="py-3 px-3 text-right tabular-nums">Quá hạn</th>
@@ -110,7 +205,9 @@ export const TeamView: React.FC<TeamViewProps> = ({
               </thead>
               <tbody className="divide-y divide-slate-100 text-sm">
                 {filteredMembers.map((member) => {
-                  const memberTasks = tasks.filter((t) => t.assigneeId === member.id);
+                  const memberTasks = monthTasks.filter(
+                    (t) => t.assigneeId === member.id
+                  );
                   const activeCount = memberTasks.filter(
                     (t) => t.status !== 'Hoàn thành'
                   ).length;
@@ -123,13 +220,18 @@ export const TeamView: React.FC<TeamViewProps> = ({
                   const managedProjects = projects.filter(
                     (p) => p.managerId === member.id
                   ).length;
+                  const isExportingRow = exportingKey === member.id;
 
                   return (
-                    <tr key={member.id} className="hover:bg-slate-50 transition-colors">
+                    <tr
+                      key={member.id}
+                      onClick={() => onViewMemberTasks(member.id, monthFilter)}
+                      className="cursor-pointer hover:bg-slate-50 transition-colors"
+                    >
                       <td className="py-3.5 pl-5 pr-3">
                         <div className="flex items-center gap-3 whitespace-nowrap">
                           <Avatar name={member.name} color={member.color} size="md" />
-                          <span className="font-semibold text-slate-900">
+                          <span className="font-semibold text-slate-900 hover:text-blue-600">
                             {member.name}
                           </span>
                         </div>
@@ -139,7 +241,10 @@ export const TeamView: React.FC<TeamViewProps> = ({
                         {member.role}
                       </td>
 
-                      <td className="py-3.5 px-3 text-xs text-slate-600 whitespace-nowrap">
+                      <td
+                        className="py-3.5 px-3 text-xs text-slate-600 whitespace-nowrap"
+                        onClick={(e) => e.stopPropagation()}
+                      >
                         <a
                           href={`mailto:${member.email}`}
                           className="inline-flex items-center gap-1.5 hover:text-blue-600"
@@ -151,6 +256,10 @@ export const TeamView: React.FC<TeamViewProps> = ({
 
                       <td className="py-3.5 px-3 text-right text-xs text-slate-700 tabular-nums">
                         {managedProjects}
+                      </td>
+
+                      <td className="py-3.5 px-3 text-right font-semibold text-slate-900 tabular-nums">
+                        {memberTasks.length}
                       </td>
 
                       <td className="py-3.5 px-3 text-right font-medium text-blue-700 tabular-nums">
@@ -171,14 +280,31 @@ export const TeamView: React.FC<TeamViewProps> = ({
                         )}
                       </td>
 
-                      <td className="py-3.5 pl-3 pr-5 text-right whitespace-nowrap">
+                      <td
+                        className="py-3.5 pl-3 pr-5 text-right whitespace-nowrap"
+                        onClick={(e) => e.stopPropagation()}
+                      >
                         <div className="inline-flex items-center justify-end gap-1">
                           <button
                             type="button"
-                            onClick={() => onViewMemberTasks(member.id)}
+                            onClick={() => onViewMemberTasks(member.id, monthFilter)}
                             className="rounded-md px-2.5 py-1.5 text-xs font-medium text-blue-600 hover:bg-blue-50 transition-colors"
                           >
                             Xem việc
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleExportMemberPdf(member)}
+                            disabled={exportingKey !== null}
+                            className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700 disabled:opacity-50 transition-colors"
+                            title={`Xuất kế hoạch PDF của ${member.name} (${periodLabel})`}
+                          >
+                            {isExportingRow ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin text-blue-600" />
+                            ) : (
+                              <FileDown className="h-3.5 w-3.5 text-blue-600" />
+                            )}
+                            <span>Xuất PDF</span>
                           </button>
                           {canManageTeam && (
                             <>

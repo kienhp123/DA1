@@ -2,7 +2,9 @@ import React, { useMemo, useState } from 'react';
 import {
   Calendar,
   Columns3,
+  FileDown,
   LayoutList,
+  Loader2,
   Plus,
   RotateCcw,
   Search,
@@ -18,11 +20,16 @@ import {
 import {
   calculateProjectProgress,
   formatDateVN,
+  formatMonthVN,
+  getCurrentMonthISO,
   isTaskOverdue,
+  matchesMonthFilter,
   PRIORITIES,
   TASK_STATUSES,
 } from '../utils/formatters';
+import { exportMemberPlanPdf } from '../utils/pdfExport';
 import { Avatar } from './Avatar';
+import { MonthFilterControl } from './MonthFilterControl';
 import {
   InlineStatusSelect,
   OverdueTag,
@@ -36,11 +43,15 @@ interface TasksWorkspaceProps {
   members: Member[];
   lockedProjectId?: string | null;
   initialAssigneeFilter?: string;
+  initialStatusFilter?: string;
+  initialMonthFilter?: string;
+  initialViewMode?: TaskViewMode;
   readOnly?: boolean;
   onChangeTaskStatus: (taskId: string, status: TaskStatus) => void;
   onEditTask: (task: Task) => void;
   onCreateTask: (defaults?: { projectId?: string; status?: TaskStatus }) => void;
   onOpenProject?: (projectId: string) => void;
+  onExportNotify?: (text: string, type?: 'success' | 'error') => void;
 }
 
 export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
@@ -49,17 +60,25 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
   members,
   lockedProjectId = null,
   initialAssigneeFilter = 'all',
+  initialStatusFilter = 'all',
+  initialMonthFilter,
+  initialViewMode = 'kanban',
   readOnly = false,
   onChangeTaskStatus,
   onEditTask,
   onCreateTask,
   onOpenProject,
+  onExportNotify,
 }) => {
-  const [viewMode, setViewMode] = useState<TaskViewMode>('kanban');
+  const currentMonth = getCurrentMonthISO();
+  const [viewMode, setViewMode] = useState<TaskViewMode>(initialViewMode);
   const [groupBy, setGroupBy] = useState<MatrixGroupBy>(
     lockedProjectId ? 'assignee' : 'project'
   );
   const [searchQuery, setSearchQuery] = useState('');
+  const [monthFilter, setMonthFilter] = useState<string>(
+    initialMonthFilter || currentMonth
+  );
   const [projectFilter, setProjectFilter] = useState<string>(
     lockedProjectId || 'all'
   );
@@ -67,7 +86,8 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
     initialAssigneeFilter
   );
   const [priorityFilter, setPriorityFilter] = useState<string>('all');
-  const [statusFilter, setStatusFilter] = useState<string>('all');
+  const [statusFilter, setStatusFilter] = useState<string>(initialStatusFilter);
+  const [exportingMemberId, setExportingMemberId] = useState<string | null>(null);
 
   const [draggedTaskId, setDraggedTaskId] = useState<string | null>(null);
   const [dragOverColumn, setDragOverColumn] = useState<TaskStatus | null>(null);
@@ -85,10 +105,13 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
   }, [projects]);
 
   const effectiveProjectFilter = lockedProjectId || projectFilter;
+  const selectedAssignee =
+    assigneeFilter !== 'all' ? memberMap.get(assigneeFilter) : undefined;
 
   const filteredTasks = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return tasks.filter((t) => {
+      if (!matchesMonthFilter(t, monthFilter)) return false;
       if (effectiveProjectFilter !== 'all' && t.projectId !== effectiveProjectFilter)
         return false;
       if (assigneeFilter !== 'all' && t.assigneeId !== assigneeFilter) return false;
@@ -103,6 +126,7 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
     });
   }, [
     tasks,
+    monthFilter,
     effectiveProjectFilter,
     assigneeFilter,
     priorityFilter,
@@ -111,6 +135,7 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
   ]);
 
   const hasActiveFilters =
+    monthFilter !== currentMonth ||
     searchQuery.trim() !== '' ||
     (!lockedProjectId && projectFilter !== 'all') ||
     assigneeFilter !== 'all' ||
@@ -118,11 +143,39 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
     statusFilter !== 'all';
 
   const resetFilters = () => {
+    setMonthFilter(currentMonth);
     setSearchQuery('');
     if (!lockedProjectId) setProjectFilter('all');
     setAssigneeFilter('all');
     setPriorityFilter('all');
     setStatusFilter('all');
+  };
+
+  const handleExportMemberPdf = async (member: Member) => {
+    if (exportingMemberId) return;
+    setExportingMemberId(member.id);
+    try {
+      const relevantProjects = lockedProjectId
+        ? projects.filter((p) => p.id === lockedProjectId)
+        : projects;
+      const relevantTasks = lockedProjectId
+        ? tasks.filter((t) => t.projectId === lockedProjectId)
+        : tasks;
+      const fileName = await exportMemberPlanPdf({
+        member,
+        tasks: relevantTasks,
+        projects: relevantProjects,
+        monthFilter,
+      });
+      onExportNotify?.(`Đã xuất PDF kế hoạch cho ${member.name} (${fileName}).`);
+    } catch (err) {
+      onExportNotify?.(
+        err instanceof Error ? err.message : 'Không thể xuất tệp PDF.',
+        'error'
+      );
+    } finally {
+      setExportingMemberId(null);
+    }
   };
 
   // Grouping logic for Manager Matrix / List View
@@ -141,7 +194,7 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
         {
           id: 'all',
           title: 'Tất cả công việc',
-          subtitle: `${filteredTasks.length} đầu việc`,
+          subtitle: `${filteredTasks.length} đầu việc · ${formatMonthVN(monthFilter)}`,
           tasks: filteredTasks,
         },
       ] as GroupedSection[];
@@ -199,9 +252,9 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
         return {
           id: mem.id,
           title: mem.name,
-          subtitle: `${mem.role} · ${memTasks.length} việc${
-            overdueCount > 0 ? ` · ${overdueCount} quá hạn` : ''
-          }`,
+          subtitle: `${mem.role} · ${memTasks.length} việc (${formatMonthVN(
+            monthFilter
+          )})${overdueCount > 0 ? ` · ${overdueCount} quá hạn` : ''}`,
           tasks: memTasks,
           member: mem,
         };
@@ -224,6 +277,7 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
   }, [
     groupBy,
     filteredTasks,
+    monthFilter,
     projects,
     members,
     tasks,
@@ -264,6 +318,8 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
     setDraggedTaskId(null);
     setDragOverColumn(null);
   };
+
+  const periodLabel = formatMonthVN(monthFilter);
 
   return (
     <div className="space-y-4">
@@ -351,22 +407,46 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
             )}
           </div>
 
-          {/* Search Box */}
-          <div className="relative w-full sm:w-64">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Tìm tên công việc, ghi chú..."
-              className="h-9 w-full rounded-lg border border-slate-200 bg-slate-50 pl-9 pr-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:bg-white focus:outline-none"
-            />
+          <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+            {selectedAssignee && (
+              <button
+                type="button"
+                onClick={() => handleExportMemberPdf(selectedAssignee)}
+                disabled={exportingMemberId !== null}
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 text-xs font-medium text-blue-700 hover:bg-blue-100 disabled:opacity-50 whitespace-nowrap"
+              >
+                {exportingMemberId === selectedAssignee.id ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <FileDown className="h-3.5 w-3.5" />
+                )}
+                <span>Xuất PDF ({selectedAssignee.name})</span>
+              </button>
+            )}
+
+            {/* Search Box */}
+            <div className="relative flex-1 sm:w-64 sm:flex-initial">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Tìm tên công việc, ghi chú..."
+                className="h-9 w-full rounded-lg border border-slate-200 bg-slate-50 pl-9 pr-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:bg-white focus:outline-none"
+              />
+            </div>
           </div>
         </div>
 
         {/* Filter Row */}
         <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
           <div className="flex flex-wrap items-center gap-2">
+            <MonthFilterControl
+              value={monthFilter}
+              onChange={setMonthFilter}
+              compact
+            />
+
             {!lockedProjectId && (
               <select
                 aria-label="Lọc theo dự án"
@@ -432,17 +512,34 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
                 className="inline-flex h-8 items-center gap-1 rounded-md px-2.5 text-xs font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900"
               >
                 <RotateCcw className="h-3.5 w-3.5" />
-                <span>Xóa bộ lọc</span>
+                <span>Đặt lại</span>
               </button>
             )}
           </div>
 
           <span className="text-xs text-slate-500 tabular-nums">
             <strong className="font-semibold text-slate-900">{filteredTasks.length}</strong>{' '}
-            công việc
+            công việc ({periodLabel})
           </span>
         </div>
       </div>
+
+      {/* Helpful empty-month hint in Kanban mode */}
+      {viewMode === 'kanban' && filteredTasks.length === 0 && monthFilter !== 'all' && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-blue-200 bg-blue-50/70 px-4 py-3 text-xs text-blue-900">
+          <span>
+            Không có công việc nào có hạn hoàn thành trong{' '}
+            <strong>{periodLabel}</strong> phù hợp với bộ lọc hiện tại.
+          </span>
+          <button
+            type="button"
+            onClick={() => setMonthFilter('all')}
+            className="rounded-md bg-white px-3 py-1.5 font-semibold text-blue-700 shadow-2xs ring-1 ring-blue-200 hover:bg-blue-100"
+          >
+            Xem tất cả các tháng
+          </button>
+        </div>
+      )}
 
       {/* View 1: Kanban Board */}
       {viewMode === 'kanban' ? (
@@ -541,7 +638,7 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
                             </p>
                           )}
 
-                          {/* Footer: Assignee + Due Date + Quick Status Switch */}
+                          {/* Footer: Assignee + Due Date */}
                           <div className="mt-3 pt-2.5 border-t border-slate-100 flex items-center justify-between gap-2">
                             <div className="flex items-center gap-2 min-w-0">
                               {assignee ? (
@@ -605,19 +702,30 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
           {groupedSections.length === 0 ? (
             <div className="rounded-xl border border-slate-200 bg-white px-6 py-12 text-center">
               <p className="text-sm font-medium text-slate-700">
-                Không có công việc nào khớp với bộ lọc hiện tại.
+                Không có công việc nào trong {periodLabel} khớp với bộ lọc hiện tại.
               </p>
-              <button
-                type="button"
-                onClick={() =>
-                  hasActiveFilters
-                    ? resetFilters()
-                    : onCreateTask({ projectId: lockedProjectId || undefined })
-                }
-                className="mt-3 inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-4 py-2 text-xs font-medium text-white hover:bg-blue-700"
-              >
-                {hasActiveFilters ? 'Xóa bộ lọc' : 'Tạo công việc mới'}
-              </button>
+              <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
+                {monthFilter !== 'all' && (
+                  <button
+                    type="button"
+                    onClick={() => setMonthFilter('all')}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-4 py-2 text-xs font-medium text-blue-700 hover:bg-blue-100"
+                  >
+                    Xem tất cả các tháng
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() =>
+                    hasActiveFilters
+                      ? resetFilters()
+                      : onCreateTask({ projectId: lockedProjectId || undefined })
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-4 py-2 text-xs font-medium text-white hover:bg-blue-700"
+                >
+                  {hasActiveFilters ? 'Đặt lại bộ lọc' : 'Tạo công việc mới'}
+                </button>
+              </div>
             </div>
           ) : (
             groupedSections.map((section) => (
@@ -657,26 +765,44 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
                     </div>
                   </div>
 
-                  {!readOnly && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onCreateTask({
-                          projectId: section.project?.id || lockedProjectId || undefined,
-                        })
-                      }
-                      className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
-                    >
-                      <Plus className="h-3.5 w-3.5" />
-                      <span>Thêm việc</span>
-                    </button>
-                  )}
+                  <div className="flex items-center gap-2">
+                    {section.member && (
+                      <button
+                        type="button"
+                        onClick={() => handleExportMemberPdf(section.member!)}
+                        disabled={exportingMemberId !== null}
+                        className="inline-flex items-center gap-1 rounded-md border border-blue-200 bg-blue-50 px-2.5 py-1.5 text-xs font-medium text-blue-700 hover:bg-blue-100 disabled:opacity-50 whitespace-nowrap"
+                      >
+                        {exportingMemberId === section.member.id ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <FileDown className="h-3.5 w-3.5" />
+                        )}
+                        <span>Xuất PDF</span>
+                      </button>
+                    )}
+
+                    {!readOnly && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onCreateTask({
+                            projectId: section.project?.id || lockedProjectId || undefined,
+                          })
+                        }
+                        className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        <span>Thêm việc</span>
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 {/* Group Table */}
                 {section.tasks.length === 0 ? (
                   <div className="px-5 py-6 text-xs text-slate-400">
-                    Chưa có công việc nào trong nhóm này.
+                    Chưa có công việc nào trong {periodLabel} thuộc nhóm này.
                   </div>
                 ) : (
                   <div className="overflow-x-auto">
