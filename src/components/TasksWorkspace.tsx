@@ -749,7 +749,10 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
                                 <PriorityLabel priority={task.priority} />
                               </td>
 
-                              <td className="py-3 px-3">
+                              <td
+                                className="py-3 px-3"
+                                onClick={(e) => e.stopPropagation()}
+                              >
                                 <InlineStatusSelect
                                   value={task.status}
                                   disabled={readOnly}
