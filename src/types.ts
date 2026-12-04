@@ -2,6 +2,17 @@ export type Priority = 'Cao' | 'Trung bình' | 'Thấp';
 
 export type TaskStatus = 'Cần làm' | 'Đang thực hiện' | 'Chờ duyệt' | 'Hoàn thành';
 
+export type UserRole = 'admin' | 'member' | 'viewer';
+
+export interface AuthUser {
+  id: string;
+  name: string;
+  email: string;
+  role: UserRole;
+  active: boolean;
+  createdAt: string;
+}
+
 export interface Member {
   id: string;
   name: string;
@@ -36,7 +47,7 @@ export interface WorkspaceData {
   tasks: Task[];
 }
 
-export type NavSection = 'overview' | 'tasks' | 'projects' | 'team';
+export type NavSection = 'overview' | 'tasks' | 'projects' | 'team' | 'accounts';
 
 export type TaskViewMode = 'kanban' | 'matrix';
 

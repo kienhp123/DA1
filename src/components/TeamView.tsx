@@ -8,6 +8,7 @@ interface TeamViewProps {
   members: Member[];
   projects: Project[];
   tasks: Task[];
+  canManageTeam?: boolean;
   onAddMember: () => void;
   onEditMember: (member: Member) => void;
   onDeleteMember: (member: Member) => void;
@@ -18,6 +19,7 @@ export const TeamView: React.FC<TeamViewProps> = ({
   members,
   projects,
   tasks,
+  canManageTeam = true,
   onAddMember,
   onEditMember,
   onDeleteMember,
@@ -59,14 +61,16 @@ export const TeamView: React.FC<TeamViewProps> = ({
               className="h-9 w-full sm:w-64 rounded-lg border border-slate-200 bg-white pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none"
             />
           </div>
-          <button
-            type="button"
-            onClick={onAddMember}
-            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            <span>Thêm mới</span>
-          </button>
+          {canManageTeam && (
+            <button
+              type="button"
+              onClick={onAddMember}
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span>Thêm mới</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -77,7 +81,7 @@ export const TeamView: React.FC<TeamViewProps> = ({
               ? 'Chưa có nhân sự nào trong danh sách.'
               : 'Không tìm thấy nhân sự phù hợp với từ khóa.'}
           </p>
-          {members.length === 0 && (
+          {members.length === 0 && canManageTeam && (
             <button
               type="button"
               onClick={onAddMember}
@@ -176,24 +180,28 @@ export const TeamView: React.FC<TeamViewProps> = ({
                           >
                             Xem việc
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => onEditMember(member)}
-                            className="rounded-md p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900 transition-colors"
-                            title="Chỉnh sửa nhân sự"
-                            aria-label={`Chỉnh sửa ${member.name}`}
-                          >
-                            <Pencil className="h-3.5 w-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => onDeleteMember(member)}
-                            className="rounded-md p-1.5 text-slate-500 hover:bg-rose-50 hover:text-rose-700 transition-colors"
-                            title="Xóa nhân sự"
-                            aria-label={`Xóa ${member.name}`}
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
+                          {canManageTeam && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => onEditMember(member)}
+                                className="rounded-md p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900 transition-colors"
+                                title="Chỉnh sửa nhân sự"
+                                aria-label={`Chỉnh sửa ${member.name}`}
+                              >
+                                <Pencil className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => onDeleteMember(member)}
+                                className="rounded-md p-1.5 text-slate-500 hover:bg-rose-50 hover:text-rose-700 transition-colors"
+                                title="Xóa nhân sự"
+                                aria-label={`Xóa ${member.name}`}
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </>
+                          )}
                         </div>
                       </td>
                     </tr>

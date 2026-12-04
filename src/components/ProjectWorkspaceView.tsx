@@ -14,6 +14,8 @@ interface ProjectWorkspaceViewProps {
   projects: Project[];
   members: Member[];
   tasks: Task[];
+  canEdit?: boolean;
+  canDelete?: boolean;
   onBack: () => void;
   onEditProject: (project: Project) => void;
   onDeleteProject: (project: Project) => void;
@@ -27,6 +29,8 @@ export const ProjectWorkspaceView: React.FC<ProjectWorkspaceViewProps> = ({
   projects,
   members,
   tasks,
+  canEdit = true,
+  canDelete = true,
   onBack,
   onEditProject,
   onDeleteProject,
@@ -103,30 +107,36 @@ export const ProjectWorkspaceView: React.FC<ProjectWorkspaceViewProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => onEditProject(project)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
-            >
-              <Pencil className="h-3.5 w-3.5" />
-              <span>Chỉnh sửa dự án</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onDeleteProject(project)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-rose-700 hover:bg-rose-50 whitespace-nowrap"
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-              <span>Xóa</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onCreateTask({ projectId: project.id })}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-blue-700 whitespace-nowrap"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              <span>Thêm công việc</span>
-            </button>
+            {canEdit && (
+              <button
+                type="button"
+                onClick={() => onEditProject(project)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+              >
+                <Pencil className="h-3.5 w-3.5" />
+                <span>Chỉnh sửa dự án</span>
+              </button>
+            )}
+            {canDelete && (
+              <button
+                type="button"
+                onClick={() => onDeleteProject(project)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-rose-700 hover:bg-rose-50 whitespace-nowrap"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                <span>Xóa</span>
+              </button>
+            )}
+            {canEdit && (
+              <button
+                type="button"
+                onClick={() => onCreateTask({ projectId: project.id })}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-blue-700 whitespace-nowrap"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>Thêm công việc</span>
+              </button>
+            )}
           </div>
         </div>
 
@@ -182,6 +192,7 @@ export const ProjectWorkspaceView: React.FC<ProjectWorkspaceViewProps> = ({
         projects={projects}
         members={members}
         lockedProjectId={project.id}
+        readOnly={!canEdit}
         onChangeTaskStatus={onChangeTaskStatus}
         onEditTask={onEditTask}
         onCreateTask={onCreateTask}

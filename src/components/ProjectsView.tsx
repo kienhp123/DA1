@@ -19,6 +19,8 @@ interface ProjectsViewProps {
   projects: Project[];
   members: Member[];
   tasks: Task[];
+  canEdit?: boolean;
+  canDelete?: boolean;
   onCreateProject: () => void;
   onEditProject: (project: Project) => void;
   onDeleteProject: (project: Project) => void;
@@ -29,6 +31,8 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
   projects,
   members,
   tasks,
+  canEdit = true,
+  canDelete = true,
   onCreateProject,
   onEditProject,
   onDeleteProject,
@@ -75,14 +79,16 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
               className="h-9 w-full sm:w-60 rounded-lg border border-slate-200 bg-white pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none"
             />
           </div>
-          <button
-            type="button"
-            onClick={onCreateProject}
-            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            <span>Tạo dự án</span>
-          </button>
+          {canEdit && (
+            <button
+              type="button"
+              onClick={onCreateProject}
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span>Tạo dự án</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -93,7 +99,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
               ? 'Chưa có dự án nào được tạo.'
               : 'Không tìm thấy dự án phù hợp.'}
           </p>
-          {projects.length === 0 && (
+          {projects.length === 0 && canEdit && (
             <button
               type="button"
               onClick={onCreateProject}
@@ -132,29 +138,35 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                       {project.name}
                     </h2>
 
-                    <div
-                      className="flex items-center gap-1 shrink-0"
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => onEditProject(project)}
-                        className="rounded-md p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-900"
-                        title="Chỉnh sửa dự án"
-                        aria-label={`Chỉnh sửa ${project.name}`}
+                    {(canEdit || canDelete) && (
+                      <div
+                        className="flex items-center gap-1 shrink-0"
+                        onClick={(e) => e.stopPropagation()}
                       >
-                        <Pencil className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onDeleteProject(project)}
-                        className="rounded-md p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-700"
-                        title="Xóa dự án"
-                        aria-label={`Xóa ${project.name}`}
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
+                        {canEdit && (
+                          <button
+                            type="button"
+                            onClick={() => onEditProject(project)}
+                            className="rounded-md p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-900"
+                            title="Chỉnh sửa dự án"
+                            aria-label={`Chỉnh sửa ${project.name}`}
+                          >
+                            <Pencil className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                        {canDelete && (
+                          <button
+                            type="button"
+                            onClick={() => onDeleteProject(project)}
+                            className="rounded-md p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-700"
+                            title="Xóa dự án"
+                            aria-label={`Xóa ${project.name}`}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    )}
                   </div>
 
                   <p className="mt-2 line-clamp-2 text-xs text-slate-500 leading-relaxed">

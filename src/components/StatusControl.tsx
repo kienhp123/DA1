@@ -101,15 +101,21 @@ interface InlineStatusSelectProps {
   value: TaskStatus;
   onChange: (status: TaskStatus) => void;
   ariaLabel?: string;
+  disabled?: boolean;
 }
 
 export const InlineStatusSelect: React.FC<InlineStatusSelectProps> = ({
   value,
   onChange,
   ariaLabel = 'Đổi trạng thái công việc',
+  disabled = false,
 }) => {
   const cfg = STATUS_CONFIG[value];
   const Icon = cfg.icon;
+
+  if (disabled) {
+    return <StatusLabel status={value} />;
+  }
 
   return (
     <div className="relative inline-flex items-center">

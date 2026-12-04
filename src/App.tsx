@@ -1,19 +1,55 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  createUserWithEmailAndPassword,
+  onAuthStateChanged,
+  sendEmailVerification,
+  sendPasswordResetEmail,
+  signOut,
+  updateProfile,
+  type User,
+} from 'firebase/auth';
 import { AlertCircle, CheckCircle2, X } from 'lucide-react';
 import { SAMPLE_DATA } from './data/sampleData';
+import { auth, withSecondaryAuth } from './firebase';
 import {
+  createMemberDoc,
+  createProjectDoc,
+  createTaskDoc,
+  createUserProfileDoc,
+  deleteMemberDoc,
+  deleteProjectAndTasksDoc,
+  deleteTaskDoc,
+  deleteUserProfileDoc,
+  getOrBootstrapUserProfile,
+  seedSampleDataIfEmpty,
+  subscribeMembers,
+  subscribeProjects,
+  subscribeTasks,
+  subscribeUsers,
+  updateMemberDoc,
+  updateProjectDoc,
+  updateTaskDoc,
+  updateTaskStatusDoc,
+  updateUserProfileDoc,
+  writeWorkspaceToFirestore,
+} from './services/firestoreService';
+import {
+  AuthUser,
   Member,
   NavSection,
   Project,
   Task,
   TaskStatus,
-  WorkspaceData,
+  UserRole,
 } from './types';
 import {
-  generateId,
   getTodayISO,
+  MEMBER_COLORS,
   validateWorkspaceImport,
 } from './utils/formatters';
+import { AccountsView } from './components/AccountsView';
+import { AuthGate, type AuthGateStatus } from './components/AuthGate';
+import { ChangePasswordModal } from './components/ChangePasswordModal';
 import { DashboardView } from './components/DashboardView';
 import {
   ConfirmModal,
@@ -28,36 +64,76 @@ import { TasksWorkspace } from './components/TasksWorkspace';
 import { TeamView } from './components/TeamView';
 import { TopBar } from './components/TopBar';
 
-const STORAGE_KEY = 'hoanggia_shipdesign_v1';
-
-function loadInitialData(): WorkspaceData {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return SAMPLE_DATA;
-    const parsed = JSON.parse(raw);
-    const check = validateWorkspaceImport(parsed);
-    if (check.valid && check.data) {
-      return check.data;
-    }
-    return SAMPLE_DATA;
-  } catch {
-    return SAMPLE_DATA;
-  }
-}
-
 interface ToastMessage {
   id: number;
   type: 'success' | 'error';
   text: string;
 }
 
+function extractErrorMessage(err: unknown, fallback: string): string {
+  if (err && typeof err === 'object' && 'code' in err) {
+    const code = String((err as { code?: unknown }).code);
+    switch (code) {
+      case 'auth/email-already-in-use':
+        return 'Địa chỉ email này đã tồn tại trên Firebase Authentication.';
+      case 'auth/invalid-email':
+        return 'Địa chỉ email không đúng định dạng.';
+      case 'auth/weak-password':
+        return 'Mật khẩu quá yếu (tối thiểu 6 ký tự).';
+      case 'auth/operation-not-allowed':
+        return 'Chức năng Email/Mật khẩu chưa được bật trong Firebase Console.';
+      case 'auth/too-many-requests':
+        return 'Thao tác quá nhanh. Vui lòng đợi ít phút rồi thử lại.';
+    }
+  }
+
+  if (err instanceof Error) {
+    try {
+      const parsed = JSON.parse(err.message);
+      if (parsed?.error) {
+        const raw = String(parsed.error);
+        if (
+          raw.includes('permission-denied') ||
+          raw.includes('Missing or insufficient permissions')
+        ) {
+          return 'Bạn không có quyền thực hiện thao tác này hoặc dữ liệu chưa hợp lệ.';
+        }
+        return raw;
+      }
+    } catch {
+      if (err.message) return err.message;
+    }
+  }
+  return fallback;
+}
+
 export default function App() {
-  const [workspace, setWorkspace] = useState<WorkspaceData>(loadInitialData);
+  // Auth state from Firebase Authentication + /users/{uid} profile
+  const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
+  const [authStatus, setAuthStatus] = useState<AuthGateStatus | 'ready'>(
+    'loading'
+  );
+  const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
+  const [fatalError, setFatalError] = useState<Error | null>(null);
+
+  // Real-time Firestore workspace state
+  const [members, setMembers] = useState<Member[]>([]);
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [tasks, setTasks] = useState<Task[]>([]);
+  const [loadingWorkspace, setLoadingWorkspace] = useState(true);
+  const seededRef = useRef(false);
+
+  // Admin accounts list state
+  const [usersList, setUsersList] = useState<AuthUser[]>([]);
+  const [loadingUsers, setLoadingUsers] = useState(false);
+
+  // Navigation & UI state
   const [activeSection, setActiveSection] = useState<NavSection>('overview');
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
   const [tasksInitialMemberFilter, setTasksInitialMemberFilter] =
     useState<string>('all');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [changePasswordOpen, setChangePasswordOpen] = useState(false);
 
   // Modal states
   const [taskModalState, setTaskModalState] = useState<{
@@ -95,35 +171,213 @@ export default function App() {
 
   const [toast, setToast] = useState<ToastMessage | null>(null);
 
-  const showToast = (text: string, type: 'success' | 'error' = 'success') => {
-    setToast({ id: Date.now(), type, text });
-  };
+  const showToast = useCallback(
+    (text: string, type: 'success' | 'error' = 'success') => {
+      setToast({ id: Date.now(), type, text });
+    },
+    []
+  );
 
   useEffect(() => {
     if (!toast) return;
-    const timer = window.setTimeout(() => setToast(null), 3600);
+    const timer = window.setTimeout(() => setToast(null), 4000);
     return () => window.clearTimeout(timer);
   }, [toast]);
 
-  // Persist to localStorage automatically
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(workspace));
-    } catch {
-      // Ignore storage quota errors silently
+  const resolveUserSession = useCallback(async (user: User | null) => {
+    setFirebaseUser(user);
+    if (!user) {
+      seededRef.current = false;
+      setCurrentUser(null);
+      setUsersList([]);
+      setMembers([]);
+      setProjects([]);
+      setTasks([]);
+      setAuthStatus('signed_out');
+      return;
     }
-  }, [workspace]);
+
+    if (!user.emailVerified) {
+      setCurrentUser(null);
+      setAuthStatus('unverified');
+      return;
+    }
+
+    try {
+      const profile = await getOrBootstrapUserProfile({
+        uid: user.uid,
+        email: user.email || '',
+        displayName: user.displayName,
+      });
+
+      if (!profile) {
+        setCurrentUser(null);
+        setAuthStatus('no_profile');
+        return;
+      }
+
+      if (!profile.active) {
+        setCurrentUser(null);
+        setAuthStatus('locked');
+        return;
+      }
+
+      setCurrentUser(profile);
+      setAuthStatus('ready');
+    } catch (err) {
+      setFatalError(
+        err instanceof Error ? err : new Error('Không thể tải hồ sơ người dùng.')
+      );
+    }
+  }, []);
+
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, (user) => {
+      resolveUserSession(user);
+    });
+    return () => unsubscribe();
+  }, [resolveUserSession]);
+
+  // Real-time Firestore subscriptions when authorized
+  useEffect(() => {
+    if (authStatus !== 'ready' || !currentUser) return;
+
+    let cancelled = false;
+    setLoadingWorkspace(true);
+
+    const readyFlags = { members: false, projects: false, tasks: false };
+    const markLoaded = (key: keyof typeof readyFlags) => {
+      readyFlags[key] = true;
+      if (readyFlags.members && readyFlags.projects && readyFlags.tasks) {
+        if (!cancelled) setLoadingWorkspace(false);
+      }
+    };
+
+    if (currentUser.role === 'admin' && !seededRef.current) {
+      seededRef.current = true;
+      seedSampleDataIfEmpty(currentUser.id).catch((err) => {
+        if (!cancelled) {
+          showToast(
+            extractErrorMessage(err, 'Không thể khởi tạo dữ liệu mẫu.'),
+            'error'
+          );
+        }
+      });
+    }
+
+    const unsubMembers = subscribeMembers(
+      (list) => {
+        if (!cancelled) {
+          setMembers(list);
+          markLoaded('members');
+        }
+      },
+      (err) => !cancelled && setFatalError(err)
+    );
+
+    const unsubProjects = subscribeProjects(
+      (list) => {
+        if (!cancelled) {
+          setProjects(list);
+          markLoaded('projects');
+        }
+      },
+      (err) => !cancelled && setFatalError(err)
+    );
+
+    const unsubTasks = subscribeTasks(
+      (list) => {
+        if (!cancelled) {
+          setTasks(list);
+          markLoaded('tasks');
+        }
+      },
+      (err) => !cancelled && setFatalError(err)
+    );
+
+    let unsubUsers: (() => void) | null = null;
+    if (currentUser.role === 'admin') {
+      setLoadingUsers(true);
+      unsubUsers = subscribeUsers(
+        (list) => {
+          if (!cancelled) {
+            setUsersList(list);
+            setLoadingUsers(false);
+          }
+        },
+        (err) => !cancelled && setFatalError(err)
+      );
+    }
+
+    return () => {
+      cancelled = true;
+      unsubMembers();
+      unsubProjects();
+      unsubTasks();
+      if (unsubUsers) unsubUsers();
+    };
+  }, [authStatus, currentUser, showToast]);
 
   const selectedProject = useMemo(
     () =>
       selectedProjectId
-        ? workspace.projects.find((p) => p.id === selectedProjectId) || null
+        ? projects.find((p) => p.id === selectedProjectId) || null
         : null,
-    [workspace.projects, selectedProjectId]
+    [projects, selectedProjectId]
   );
 
+  if (fatalError) {
+    throw fatalError;
+  }
+
+  const handleReloadVerification = async () => {
+    const user = auth.currentUser;
+    if (!user) return;
+    await user.reload();
+    await user.getIdToken(true);
+    if (!user.emailVerified) {
+      throw new Error(
+        'Email vẫn chưa được xác nhận. Vui lòng bấm vào liên kết trong hộp thư của bạn rồi thử lại.'
+      );
+    }
+    await resolveUserSession(user);
+  };
+
+  const handleResendVerification = async () => {
+    const user = auth.currentUser;
+    if (!user) return;
+    await sendEmailVerification(user);
+  };
+
+  const handleSignOut = async () => {
+    await signOut(auth);
+    setActiveSection('overview');
+    setSelectedProjectId(null);
+    setChangePasswordOpen(false);
+  };
+
+  if (authStatus !== 'ready' || !currentUser) {
+    return (
+      <AuthGate
+        status={authStatus === 'ready' ? 'loading' : authStatus}
+        firebaseEmail={firebaseUser?.email}
+        onReloadVerification={handleReloadVerification}
+        onResendVerification={handleResendVerification}
+        onSignOut={handleSignOut}
+      />
+    );
+  }
+
+  const isAdmin = currentUser.role === 'admin';
+  const canEditWork =
+    currentUser.role === 'admin' || currentUser.role === 'member';
+
   // Navigation
-  const handleNavigate = (section: NavSection, projectId: string | null = null) => {
+  const handleNavigate = (
+    section: NavSection,
+    projectId: string | null = null
+  ) => {
+    if (section === 'accounts' && !isAdmin) return;
     setActiveSection(section);
     setSelectedProjectId(projectId);
     if (section !== 'tasks') {
@@ -142,11 +396,11 @@ export default function App() {
     setActiveSection('tasks');
   };
 
-  // TopBar Primary Action
   const handlePrimaryAction = () => {
+    if (!canEditWork) return;
     if (activeSection === 'projects' && !selectedProjectId) {
       setProjectModalState({ open: true, project: null });
-    } else if (activeSection === 'team') {
+    } else if (activeSection === 'team' && isAdmin) {
       setMemberModalState({ open: true, member: null });
     } else {
       setTaskModalState({
@@ -158,36 +412,42 @@ export default function App() {
   };
 
   /* ------------------------------- Task CRUD ------------------------------- */
-  const handleChangeTaskStatus = (taskId: string, nextStatus: TaskStatus) => {
-    setWorkspace((prev) => ({
-      ...prev,
-      tasks: prev.tasks.map((t) =>
-        t.id === taskId ? { ...t, status: nextStatus } : t
-      ),
-    }));
+  const handleChangeTaskStatus = async (
+    taskId: string,
+    nextStatus: TaskStatus
+  ) => {
+    if (!canEditWork) return;
+    try {
+      await updateTaskStatusDoc(taskId, nextStatus);
+    } catch (err) {
+      showToast(
+        extractErrorMessage(err, 'Không thể cập nhật trạng thái công việc.'),
+        'error'
+      );
+    }
   };
 
-  const handleSaveTask = (payload: Omit<Task, 'id'>, existingId?: string) => {
-    if (existingId) {
-      setWorkspace((prev) => ({
-        ...prev,
-        tasks: prev.tasks.map((t) =>
-          t.id === existingId ? { ...payload, id: existingId } : t
-        ),
-      }));
-      showToast('Đã cập nhật thông tin công việc.');
-    } else {
-      const newTask: Task = { ...payload, id: generateId('task') };
-      setWorkspace((prev) => ({
-        ...prev,
-        tasks: [newTask, ...prev.tasks],
-      }));
-      showToast('Đã tạo công việc mới.');
+  const handleSaveTask = async (
+    payload: Omit<Task, 'id'>,
+    existingId?: string
+  ) => {
+    if (!canEditWork) return;
+    try {
+      if (existingId) {
+        await updateTaskDoc(existingId, payload);
+        showToast('Đã cập nhật thông tin công việc.');
+      } else {
+        await createTaskDoc(currentUser.id, payload);
+        showToast('Đã tạo công việc mới.');
+      }
+      setTaskModalState({ open: false, task: null });
+    } catch (err) {
+      showToast(extractErrorMessage(err, 'Không thể lưu công việc.'), 'error');
     }
-    setTaskModalState({ open: false, task: null });
   };
 
   const handleRequestDeleteTask = (task: Task) => {
+    if (!canEditWork) return;
     setTaskModalState({ open: false, task: null });
     setConfirmState({
       open: true,
@@ -195,45 +455,48 @@ export default function App() {
       description: `Bạn có chắc muốn xóa công việc "${task.title}"? Hành động này không thể hoàn tác.`,
       confirmLabel: 'Xóa công việc',
       tone: 'danger',
-      onConfirm: () => {
-        setWorkspace((prev) => ({
-          ...prev,
-          tasks: prev.tasks.filter((t) => t.id !== task.id),
-        }));
-        setConfirmState((s) => ({ ...s, open: false }));
-        showToast('Đã xóa công việc.');
+      onConfirm: async () => {
+        try {
+          await deleteTaskDoc(task.id);
+          setConfirmState((s) => ({ ...s, open: false }));
+          showToast('Đã xóa công việc.');
+        } catch (err) {
+          setConfirmState((s) => ({ ...s, open: false }));
+          showToast(
+            extractErrorMessage(err, 'Không thể xóa công việc.'),
+            'error'
+          );
+        }
       },
     });
   };
 
   /* ------------------------------ Project CRUD ----------------------------- */
-  const handleSaveProject = (
+  const handleSaveProject = async (
     payload: Omit<Project, 'id'>,
     existingId?: string
   ) => {
-    if (existingId) {
-      setWorkspace((prev) => ({
-        ...prev,
-        projects: prev.projects.map((p) =>
-          p.id === existingId ? { ...payload, id: existingId } : p
-        ),
-      }));
-      showToast('Đã cập nhật thông tin dự án.');
-    } else {
-      const newProj: Project = { ...payload, id: generateId('proj') };
-      setWorkspace((prev) => ({
-        ...prev,
-        projects: [...prev.projects, newProj],
-      }));
-      showToast('Đã tạo dự án mới.');
+    if (!canEditWork) return;
+    try {
+      if (existingId) {
+        await updateProjectDoc(existingId, payload);
+        showToast('Đã cập nhật thông tin dự án.');
+      } else {
+        await createProjectDoc(currentUser.id, payload);
+        showToast('Đã tạo dự án mới.');
+      }
+      setProjectModalState({ open: false, project: null });
+    } catch (err) {
+      showToast(extractErrorMessage(err, 'Không thể lưu dự án.'), 'error');
     }
-    setProjectModalState({ open: false, project: null });
   };
 
   const handleRequestDeleteProject = (project: Project) => {
-    const taskCount = workspace.tasks.filter(
-      (t) => t.projectId === project.id
-    ).length;
+    if (!isAdmin) return;
+    const projectTaskIds = tasks
+      .filter((t) => t.projectId === project.id)
+      .map((t) => t.id);
+    const taskCount = projectTaskIds.length;
 
     setConfirmState({
       open: true,
@@ -244,49 +507,48 @@ export default function App() {
           : `Bạn có chắc muốn xóa dự án "${project.name}"?`,
       confirmLabel: 'Xóa dự án',
       tone: 'danger',
-      onConfirm: () => {
-        setWorkspace((prev) => ({
-          ...prev,
-          projects: prev.projects.filter((p) => p.id !== project.id),
-          tasks: prev.tasks.filter((t) => t.projectId !== project.id),
-        }));
-        if (selectedProjectId === project.id) {
-          setSelectedProjectId(null);
+      onConfirm: async () => {
+        try {
+          await deleteProjectAndTasksDoc(project.id, projectTaskIds);
+          if (selectedProjectId === project.id) {
+            setSelectedProjectId(null);
+          }
+          setConfirmState((s) => ({ ...s, open: false }));
+          showToast('Đã xóa dự án và các công việc liên quan.');
+        } catch (err) {
+          setConfirmState((s) => ({ ...s, open: false }));
+          showToast(extractErrorMessage(err, 'Không thể xóa dự án.'), 'error');
         }
-        setConfirmState((s) => ({ ...s, open: false }));
-        showToast('Đã xóa dự án và các công việc liên quan.');
       },
     });
   };
 
   /* ------------------------------ Member CRUD ------------------------------ */
-  const handleSaveMember = (
+  const handleSaveMember = async (
     payload: Omit<Member, 'id'>,
     existingId?: string
   ) => {
-    if (existingId) {
-      setWorkspace((prev) => ({
-        ...prev,
-        members: prev.members.map((m) =>
-          m.id === existingId ? { ...payload, id: existingId } : m
-        ),
-      }));
-      showToast('Đã cập nhật hồ sơ nhân sự.');
-    } else {
-      const newMember: Member = { ...payload, id: generateId('mem') };
-      setWorkspace((prev) => ({
-        ...prev,
-        members: [...prev.members, newMember],
-      }));
-      showToast('Đã thêm nhân sự mới.');
+    if (!isAdmin) return;
+    try {
+      if (existingId) {
+        await updateMemberDoc(existingId, payload);
+        showToast('Đã cập nhật hồ sơ nhân sự.');
+      } else {
+        await createMemberDoc(currentUser.id, payload);
+        showToast('Đã thêm nhân sự mới.');
+      }
+      setMemberModalState({ open: false, member: null });
+    } catch (err) {
+      showToast(
+        extractErrorMessage(err, 'Không thể lưu thông tin nhân sự.'),
+        'error'
+      );
     }
-    setMemberModalState({ open: false, member: null });
   };
 
   const handleRequestDeleteMember = (member: Member) => {
-    const assignedCount = workspace.tasks.filter(
-      (t) => t.assigneeId === member.id
-    ).length;
+    if (!isAdmin) return;
+    const assignedCount = tasks.filter((t) => t.assigneeId === member.id).length;
 
     setConfirmState({
       open: true,
@@ -297,26 +559,145 @@ export default function App() {
           : `Bạn có chắc muốn xóa "${member.name}" khỏi danh sách nhân sự?`,
       confirmLabel: 'Xóa nhân sự',
       tone: 'danger',
-      onConfirm: () => {
-        setWorkspace((prev) => ({
-          ...prev,
-          members: prev.members.filter((m) => m.id !== member.id),
-          tasks: prev.tasks.map((t) =>
-            t.assigneeId === member.id ? { ...t, assigneeId: '' } : t
-          ),
-          projects: prev.projects.map((p) =>
-            p.managerId === member.id ? { ...p, managerId: '' } : p
-          ),
-        }));
-        setConfirmState((s) => ({ ...s, open: false }));
-        showToast('Đã xóa nhân sự khỏi danh sách.');
+      onConfirm: async () => {
+        try {
+          await deleteMemberDoc(member.id);
+          setConfirmState((s) => ({ ...s, open: false }));
+          showToast('Đã xóa nhân sự khỏi danh sách.');
+        } catch (err) {
+          setConfirmState((s) => ({ ...s, open: false }));
+          showToast(
+            extractErrorMessage(err, 'Không thể xóa nhân sự.'),
+            'error'
+          );
+        }
+      },
+    });
+  };
+
+  /* --------------------------- Admin Accounts CRUD ------------------------- */
+  const handleCreateUser = async (payload: {
+    name: string;
+    email: string;
+    role: UserRole;
+    password: string;
+    syncToTeam: boolean;
+    jobTitle: string;
+  }) => {
+    const cleanEmail = payload.email.trim().toLowerCase();
+    const cleanName = payload.name.trim();
+    try {
+      const uid = await withSecondaryAuth(async (secAuth) => {
+        const cred = await createUserWithEmailAndPassword(
+          secAuth,
+          cleanEmail,
+          payload.password
+        );
+        await updateProfile(cred.user, { displayName: cleanName }).catch(
+          () => {}
+        );
+        await sendEmailVerification(cred.user);
+        return cred.user.uid;
+      });
+
+      await createUserProfileDoc({
+        uid,
+        name: cleanName,
+        email: cleanEmail,
+        role: payload.role,
+      });
+
+      if (payload.syncToTeam) {
+        const alreadyInTeam = members.some(
+          (m) => m.email.toLowerCase() === cleanEmail
+        );
+        if (!alreadyInTeam) {
+          const defaultTitle =
+            payload.role === 'admin'
+              ? 'Quản lý Dự án Thiết kế'
+              : payload.role === 'member'
+                ? 'Kỹ sư Thiết kế Tàu thủy'
+                : 'Cộng tác viên / Giám sát';
+          await createMemberDoc(currentUser.id, {
+            name: cleanName,
+            role: payload.jobTitle || defaultTitle,
+            email: cleanEmail,
+            color: MEMBER_COLORS[members.length % MEMBER_COLORS.length],
+          });
+        }
+      }
+
+      showToast(
+        `Đã tạo tài khoản ${cleanEmail} và gửi email xác nhận kích hoạt.`
+      );
+    } catch (err) {
+      throw new Error(
+        extractErrorMessage(err, 'Không thể tạo tài khoản người dùng mới.')
+      );
+    }
+  };
+
+  const handleUpdateUser = async (
+    userId: string,
+    payload: {
+      name: string;
+      role: UserRole;
+      active: boolean;
+    }
+  ) => {
+    try {
+      await updateUserProfileDoc(userId, payload);
+      showToast('Đã cập nhật thông tin tài khoản.');
+    } catch (err) {
+      const msg = extractErrorMessage(err, 'Không thể cập nhật tài khoản.');
+      showToast(msg, 'error');
+      throw new Error(msg);
+    }
+  };
+
+  const handleSendUserPasswordReset = async (targetUser: AuthUser) => {
+    try {
+      await sendPasswordResetEmail(auth, targetUser.email);
+      showToast(
+        `Đã gửi email đặt lại và kích hoạt mật khẩu mới tới ${targetUser.email}.`
+      );
+    } catch (err) {
+      const msg = extractErrorMessage(
+        err,
+        'Không thể gửi email đặt lại mật khẩu.'
+      );
+      showToast(msg, 'error');
+      throw new Error(msg);
+    }
+  };
+
+  const handleRequestDeleteUser = (targetUser: AuthUser) => {
+    setConfirmState({
+      open: true,
+      title: 'Thu hồi quyền & Xóa hồ sơ tài khoản?',
+      description: `Bạn có chắc muốn xóa tài khoản "${targetUser.name}" (${targetUser.email})? Người này sẽ bị thu hồi quyền truy cập hệ thống ngay lập tức.`,
+      confirmLabel: 'Xóa tài khoản',
+      tone: 'danger',
+      onConfirm: async () => {
+        try {
+          await deleteUserProfileDoc(targetUser.id);
+          setConfirmState((s) => ({ ...s, open: false }));
+          showToast('Đã thu hồi quyền và xóa hồ sơ tài khoản.');
+        } catch (err) {
+          setConfirmState((s) => ({ ...s, open: false }));
+          showToast(
+            extractErrorMessage(err, 'Không thể xóa tài khoản.'),
+            'error'
+          );
+        }
       },
     });
   };
 
   /* ------------------------ JSON Export / Import / Reset ------------------- */
   const handleExportJson = () => {
-    const blob = new Blob([JSON.stringify(workspace, null, 2)], {
+    const payload = { members, projects, tasks };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], {
       type: 'application/json;charset=utf-8',
     });
     const url = URL.createObjectURL(blob);
@@ -331,6 +712,7 @@ export default function App() {
   };
 
   const handleImportJson = async (file: File) => {
+    if (!isAdmin) return;
     try {
       const text = await file.text();
       const parsed = JSON.parse(text);
@@ -339,29 +721,44 @@ export default function App() {
         showToast(result.error || 'Tệp JSON không hợp lệ.', 'error');
         return;
       }
-      setWorkspace(result.data);
+      await writeWorkspaceToFirestore(currentUser.id, result.data, true);
       setSelectedProjectId(null);
       showToast(
-        `Đã nhập thành công ${result.data.projects.length} dự án, ${result.data.tasks.length} công việc.`
+        `Đã nhập và đồng bộ ${result.data.projects.length} dự án, ${result.data.tasks.length} công việc.`
       );
-    } catch {
-      showToast('Không thể đọc tệp JSON. Vui lòng kiểm tra lại định dạng tệp.', 'error');
+    } catch (err) {
+      showToast(
+        extractErrorMessage(
+          err,
+          'Không thể đọc hoặc nhập tệp JSON. Vui lòng kiểm tra định dạng tệp.'
+        ),
+        'error'
+      );
     }
   };
 
   const handleRequestResetSample = () => {
+    if (!isAdmin) return;
     setConfirmState({
       open: true,
       title: 'Khôi phục dữ liệu mẫu ban đầu?',
       description:
-        'Thao tác này sẽ thay thế toàn bộ dự án, công việc và nhân sự hiện tại bằng 3 dự án, 5 nhân sự và 12 công việc mẫu.',
+        'Thao tác này sẽ thay thế toàn bộ dự án, công việc và nhân sự hiện tại trên hệ thống bằng bộ dữ liệu mẫu thiết kế tàu thủy của Công ty Hoàng Gia.',
       confirmLabel: 'Khôi phục dữ liệu mẫu',
       tone: 'primary',
-      onConfirm: () => {
-        setWorkspace(SAMPLE_DATA);
-        setSelectedProjectId(null);
-        setConfirmState((s) => ({ ...s, open: false }));
-        showToast('Đã khôi phục dữ liệu mẫu.');
+      onConfirm: async () => {
+        try {
+          await writeWorkspaceToFirestore(currentUser.id, SAMPLE_DATA, true);
+          setSelectedProjectId(null);
+          setConfirmState((s) => ({ ...s, open: false }));
+          showToast('Đã khôi phục dữ liệu mẫu cho toàn hệ thống.');
+        } catch (err) {
+          setConfirmState((s) => ({ ...s, open: false }));
+          showToast(
+            extractErrorMessage(err, 'Không thể khôi phục dữ liệu mẫu.'),
+            'error'
+          );
+        }
       },
     });
   };
@@ -369,20 +766,24 @@ export default function App() {
   return (
     <div className="min-h-screen flex bg-slate-50 text-slate-900">
       <Sidebar
+        currentUser={currentUser}
         activeSection={activeSection}
         selectedProjectId={selectedProjectId}
-        projects={workspace.projects}
-        tasks={workspace.tasks}
+        projects={projects}
+        tasks={tasks}
         mobileOpen={mobileMenuOpen}
         onCloseMobile={() => setMobileMenuOpen(false)}
         onNavigate={handleNavigate}
         onExportJson={handleExportJson}
         onImportJson={handleImportJson}
         onRequestReset={handleRequestResetSample}
+        onOpenChangePassword={() => setChangePasswordOpen(true)}
+        onLogout={handleSignOut}
       />
 
       <div className="flex min-w-0 flex-1 flex-col">
         <TopBar
+          userRole={currentUser.role}
           activeSection={activeSection}
           selectedProject={selectedProject}
           onOpenMobileMenu={() => setMobileMenuOpen(true)}
@@ -392,11 +793,18 @@ export default function App() {
 
         <main className="flex-1 px-4 py-6 sm:px-6 lg:px-8">
           <div className="mx-auto max-w-[1360px]">
+            {loadingWorkspace && (
+              <div className="mb-4 text-xs text-slate-500">
+                Đang đồng bộ dữ liệu thời gian thực...
+              </div>
+            )}
+
             {activeSection === 'overview' && (
               <DashboardView
-                projects={workspace.projects}
-                members={workspace.members}
-                tasks={workspace.tasks}
+                projects={projects}
+                members={members}
+                tasks={tasks}
+                readOnly={!canEditWork}
                 onChangeTaskStatus={handleChangeTaskStatus}
                 onEditTask={(task) => setTaskModalState({ open: true, task })}
                 onCreateTask={() => setTaskModalState({ open: true, task: null })}
@@ -412,16 +820,17 @@ export default function App() {
                     Quản lý công việc
                   </h1>
                   <p className="mt-1 text-sm text-slate-500">
-                    Chuyển đổi linh hoạt giữa bảng Kanban kéo-thả và Ma trận theo Dự án hoặc Nhân sự.
+                    Chuyển đổi linh hoạt giữa bảng Kanban và Ma trận theo Dự án hoặc Nhân sự.
                   </p>
                 </div>
 
                 <TasksWorkspace
                   key={`global-tasks-${tasksInitialMemberFilter}`}
-                  tasks={workspace.tasks}
-                  projects={workspace.projects}
-                  members={workspace.members}
+                  tasks={tasks}
+                  projects={projects}
+                  members={members}
                   initialAssigneeFilter={tasksInitialMemberFilter}
+                  readOnly={!canEditWork}
                   onChangeTaskStatus={handleChangeTaskStatus}
                   onEditTask={(task) => setTaskModalState({ open: true, task })}
                   onCreateTask={(defaults) =>
@@ -439,9 +848,11 @@ export default function App() {
 
             {activeSection === 'projects' && !selectedProject && (
               <ProjectsView
-                projects={workspace.projects}
-                members={workspace.members}
-                tasks={workspace.tasks}
+                projects={projects}
+                members={members}
+                tasks={tasks}
+                canEdit={canEditWork}
+                canDelete={isAdmin}
                 onCreateProject={() =>
                   setProjectModalState({ open: true, project: null })
                 }
@@ -456,9 +867,11 @@ export default function App() {
             {activeSection === 'projects' && selectedProject && (
               <ProjectWorkspaceView
                 project={selectedProject}
-                projects={workspace.projects}
-                members={workspace.members}
-                tasks={workspace.tasks}
+                projects={projects}
+                members={members}
+                tasks={tasks}
+                canEdit={canEditWork}
+                canDelete={isAdmin}
                 onBack={() => setSelectedProjectId(null)}
                 onEditProject={(project) =>
                   setProjectModalState({ open: true, project })
@@ -479,15 +892,28 @@ export default function App() {
 
             {activeSection === 'team' && (
               <TeamView
-                members={workspace.members}
-                projects={workspace.projects}
-                tasks={workspace.tasks}
+                members={members}
+                projects={projects}
+                tasks={tasks}
+                canManageTeam={isAdmin}
                 onAddMember={() => setMemberModalState({ open: true, member: null })}
                 onEditMember={(member) =>
                   setMemberModalState({ open: true, member })
                 }
                 onDeleteMember={handleRequestDeleteMember}
                 onViewMemberTasks={handleJumpToTasksWithMember}
+              />
+            )}
+
+            {activeSection === 'accounts' && isAdmin && (
+              <AccountsView
+                users={usersList}
+                currentUser={currentUser}
+                loading={loadingUsers}
+                onCreateUser={handleCreateUser}
+                onUpdateUser={handleUpdateUser}
+                onSendPasswordReset={handleSendUserPasswordReset}
+                onDeleteUser={handleRequestDeleteUser}
               />
             )}
           </div>
@@ -498,10 +924,11 @@ export default function App() {
       <TaskModal
         open={taskModalState.open}
         task={taskModalState.task}
-        projects={workspace.projects}
-        members={workspace.members}
+        projects={projects}
+        members={members}
         defaultProjectId={taskModalState.defaultProjectId}
         defaultStatus={taskModalState.defaultStatus}
+        readOnly={!canEditWork}
         onClose={() => setTaskModalState({ open: false, task: null })}
         onSave={handleSaveTask}
         onDelete={handleRequestDeleteTask}
@@ -510,7 +937,7 @@ export default function App() {
       <ProjectModal
         open={projectModalState.open}
         project={projectModalState.project}
-        members={workspace.members}
+        members={members}
         onClose={() => setProjectModalState({ open: false, project: null })}
         onSave={handleSaveProject}
       />
@@ -520,6 +947,12 @@ export default function App() {
         member={memberModalState.member}
         onClose={() => setMemberModalState({ open: false, member: null })}
         onSave={handleSaveMember}
+      />
+
+      <ChangePasswordModal
+        open={changePasswordOpen}
+        userEmail={currentUser.email}
+        onClose={() => setChangePasswordOpen(false)}
       />
 
       <ConfirmModal

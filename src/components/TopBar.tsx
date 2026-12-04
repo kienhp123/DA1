@@ -1,8 +1,9 @@
 import React from 'react';
 import { ChevronRight, Menu, Plus } from 'lucide-react';
-import { NavSection, Project } from '../types';
+import { NavSection, Project, UserRole } from '../types';
 
 interface TopBarProps {
+  userRole: UserRole;
   activeSection: NavSection;
   selectedProject: Project | null;
   onOpenMobileMenu: () => void;
@@ -15,15 +16,21 @@ const SECTION_LABELS: Record<NavSection, string> = {
   tasks: 'Quản lý công việc',
   projects: 'Danh sách dự án',
   team: 'Nhân sự',
+  accounts: 'Tài khoản truy cập',
 };
 
 export const TopBar: React.FC<TopBarProps> = ({
+  userRole,
   activeSection,
   selectedProject,
   onOpenMobileMenu,
   onNavigate,
   onPrimaryAction,
 }) => {
+  const canCreate =
+    userRole === 'admin' ||
+    (userRole === 'member' && activeSection !== 'team' && activeSection !== 'accounts');
+
   const primaryActionLabel =
     activeSection === 'projects' && !selectedProject
       ? 'Tạo dự án'
@@ -76,16 +83,22 @@ export const TopBar: React.FC<TopBarProps> = ({
         </nav>
       </div>
 
-      {/* Right Zone: 1 Primary CTA */}
+      {/* Right Zone: Primary CTA or Read-only status */}
       <div className="shrink-0">
-        <button
-          type="button"
-          onClick={onPrimaryAction}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-2 text-sm font-medium text-white hover:bg-blue-700 transition-colors whitespace-nowrap shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2"
-        >
-          <Plus className="h-4 w-4 shrink-0" />
-          <span>{primaryActionLabel}</span>
-        </button>
+        {activeSection !== 'accounts' && canCreate ? (
+          <button
+            type="button"
+            onClick={onPrimaryAction}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-2 text-sm font-medium text-white hover:bg-blue-700 transition-colors whitespace-nowrap shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2"
+          >
+            <Plus className="h-4 w-4 shrink-0" />
+            <span>{primaryActionLabel}</span>
+          </button>
+        ) : userRole === 'viewer' ? (
+          <span className="text-xs font-medium text-slate-500 whitespace-nowrap">
+            Chế độ chỉ xem
+          </span>
+        ) : null}
       </div>
     </header>
   );

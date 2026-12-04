@@ -26,6 +26,7 @@ interface DashboardViewProps {
   projects: Project[];
   members: Member[];
   tasks: Task[];
+  readOnly?: boolean;
   onChangeTaskStatus: (taskId: string, status: TaskStatus) => void;
   onEditTask: (task: Task) => void;
   onCreateTask: () => void;
@@ -37,6 +38,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   projects,
   members,
   tasks,
+  readOnly = false,
   onChangeTaskStatus,
   onEditTask,
   onCreateTask,
@@ -568,7 +570,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 >
                   Xóa bộ lọc
                 </button>
-              ) : (
+              ) : !readOnly ? (
                 <button
                   type="button"
                   onClick={onCreateTask}
@@ -576,7 +578,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 >
                   Tạo công việc đầu tiên
                 </button>
-              )}
+              ) : null}
             </div>
           </div>
         ) : (
@@ -643,6 +645,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       <td className="py-3 px-3">
                         <InlineStatusSelect
                           value={task.status}
+                          disabled={readOnly}
                           onChange={(nextStatus) =>
                             onChangeTaskStatus(task.id, nextStatus)
                           }

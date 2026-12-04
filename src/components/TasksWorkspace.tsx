@@ -36,6 +36,7 @@ interface TasksWorkspaceProps {
   members: Member[];
   lockedProjectId?: string | null;
   initialAssigneeFilter?: string;
+  readOnly?: boolean;
   onChangeTaskStatus: (taskId: string, status: TaskStatus) => void;
   onEditTask: (task: Task) => void;
   onCreateTask: (defaults?: { projectId?: string; status?: TaskStatus }) => void;
@@ -48,6 +49,7 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
   members,
   lockedProjectId = null,
   initialAssigneeFilter = 'all',
+  readOnly = false,
   onChangeTaskStatus,
   onEditTask,
   onCreateTask,
@@ -475,20 +477,22 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
                     </span>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onCreateTask({
-                        projectId: lockedProjectId || undefined,
-                        status,
-                      })
-                    }
-                    className="rounded-md p-1 text-slate-500 hover:bg-white hover:text-slate-900 transition-colors"
-                    title={`Thêm việc vào cột ${status}`}
-                    aria-label={`Thêm việc vào cột ${status}`}
-                  >
-                    <Plus className="h-4 w-4" />
-                  </button>
+                  {!readOnly && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onCreateTask({
+                          projectId: lockedProjectId || undefined,
+                          status,
+                        })
+                      }
+                      className="rounded-md p-1 text-slate-500 hover:bg-white hover:text-slate-900 transition-colors"
+                      title={`Thêm việc vào cột ${status}`}
+                      aria-label={`Thêm việc vào cột ${status}`}
+                    >
+                      <Plus className="h-4 w-4" />
+                    </button>
+                  )}
                 </div>
 
                 {/* Column Cards */}
@@ -507,8 +511,8 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
                       return (
                         <article
                           key={task.id}
-                          draggable
-                          onDragStart={(e) => handleDragStart(e, task.id)}
+                          draggable={!readOnly}
+                          onDragStart={(e) => !readOnly && handleDragStart(e, task.id)}
                           onDragEnd={handleDragEnd}
                           onClick={() => onEditTask(task)}
                           className={`group cursor-pointer rounded-lg border border-slate-200 bg-white p-3.5 transition-all hover:border-slate-300 ${
@@ -576,10 +580,11 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
                             onClick={(e) => e.stopPropagation()}
                           >
                             <span className="text-[11px] text-slate-400">
-                              Chuyển nhanh:
+                              {readOnly ? 'Trạng thái:' : 'Chuyển nhanh:'}
                             </span>
                             <InlineStatusSelect
                               value={task.status}
+                              disabled={readOnly}
                               onChange={(nextStatus) =>
                                 onChangeTaskStatus(task.id, nextStatus)
                               }
@@ -652,18 +657,20 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
                     </div>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onCreateTask({
-                        projectId: section.project?.id || lockedProjectId || undefined,
-                      })
-                    }
-                    className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
-                  >
-                    <Plus className="h-3.5 w-3.5" />
-                    <span>Thêm việc</span>
-                  </button>
+                  {!readOnly && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onCreateTask({
+                          projectId: section.project?.id || lockedProjectId || undefined,
+                        })
+                      }
+                      className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      <span>Thêm việc</span>
+                    </button>
+                  )}
                 </div>
 
                 {/* Group Table */}
@@ -745,6 +752,7 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
                               <td className="py-3 px-3">
                                 <InlineStatusSelect
                                   value={task.status}
+                                  disabled={readOnly}
                                   onChange={(nextStatus) =>
                                     onChangeTaskStatus(task.id, nextStatus)
                                   }

@@ -19,6 +19,7 @@ interface TaskModalProps {
   members: Member[];
   defaultProjectId?: string;
   defaultStatus?: TaskStatus;
+  readOnly?: boolean;
   onClose: () => void;
   onSave: (payload: Omit<Task, 'id'>, existingId?: string) => void;
   onDelete?: (task: Task) => void;
@@ -31,6 +32,7 @@ export const TaskModal: React.FC<TaskModalProps> = ({
   members,
   defaultProjectId,
   defaultStatus,
+  readOnly = false,
   onClose,
   onSave,
   onDelete,
@@ -107,7 +109,11 @@ export const TaskModal: React.FC<TaskModalProps> = ({
       >
         <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
           <h2 id="task-modal-title" className="text-base font-semibold text-slate-900">
-            {task ? 'Chi tiết & Chỉnh sửa công việc' : 'Tạo công việc mới'}
+            {readOnly
+              ? 'Chi tiết công việc (Chỉ xem)'
+              : task
+              ? 'Chi tiết & Chỉnh sửa công việc'
+              : 'Tạo công việc mới'}
           </h2>
           <button
             type="button"
@@ -133,10 +139,11 @@ export const TaskModal: React.FC<TaskModalProps> = ({
             <input
               type="text"
               value={title}
+              disabled={readOnly}
               onChange={(e) => setTitle(e.target.value)}
               placeholder="Ví dụ: Lập bản vẽ kết cấu sườn chính tàu khách"
-              className="h-10 w-full rounded-lg border border-slate-200 px-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none"
-              autoFocus
+              className="h-10 w-full rounded-lg border border-slate-200 px-3 text-sm text-slate-900 placeholder:text-slate-400 disabled:bg-slate-50 disabled:text-slate-600 focus:border-blue-600 focus:outline-none"
+              autoFocus={!readOnly}
             />
           </div>
 
@@ -147,8 +154,9 @@ export const TaskModal: React.FC<TaskModalProps> = ({
               </label>
               <select
                 value={projectId}
+                disabled={readOnly}
                 onChange={(e) => setProjectId(e.target.value)}
-                className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 disabled:bg-slate-50 disabled:text-slate-600 focus:border-blue-600 focus:outline-none"
               >
                 {projects.length === 0 && <option value="">Chưa có dự án</option>}
                 {projects.map((p) => (
@@ -165,8 +173,9 @@ export const TaskModal: React.FC<TaskModalProps> = ({
               </label>
               <select
                 value={assigneeId}
+                disabled={readOnly}
                 onChange={(e) => setAssigneeId(e.target.value)}
-                className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 disabled:bg-slate-50 disabled:text-slate-600 focus:border-blue-600 focus:outline-none"
               >
                 <option value="">Chưa phân công</option>
                 {members.map((m) => (
@@ -185,8 +194,9 @@ export const TaskModal: React.FC<TaskModalProps> = ({
               </label>
               <select
                 value={priority}
+                disabled={readOnly}
                 onChange={(e) => setPriority(e.target.value as Priority)}
-                className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 disabled:bg-slate-50 disabled:text-slate-600 focus:border-blue-600 focus:outline-none"
               >
                 {PRIORITIES.map((p) => (
                   <option key={p} value={p}>
@@ -202,8 +212,9 @@ export const TaskModal: React.FC<TaskModalProps> = ({
               </label>
               <select
                 value={status}
+                disabled={readOnly}
                 onChange={(e) => setStatus(e.target.value as TaskStatus)}
-                className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 disabled:bg-slate-50 disabled:text-slate-600 focus:border-blue-600 focus:outline-none"
               >
                 {TASK_STATUSES.map((s) => (
                   <option key={s} value={s}>
@@ -220,8 +231,9 @@ export const TaskModal: React.FC<TaskModalProps> = ({
               <input
                 type="date"
                 value={dueDate}
+                disabled={readOnly}
                 onChange={(e) => setDueDate(e.target.value)}
-                className="h-10 w-full rounded-lg border border-slate-200 px-3 text-sm text-slate-900 font-mono focus:border-blue-600 focus:outline-none"
+                className="h-10 w-full rounded-lg border border-slate-200 px-3 text-sm text-slate-900 font-mono disabled:bg-slate-50 disabled:text-slate-600 focus:border-blue-600 focus:outline-none"
               />
             </div>
           </div>
@@ -233,14 +245,15 @@ export const TaskModal: React.FC<TaskModalProps> = ({
             <textarea
               rows={3}
               value={notes}
+              disabled={readOnly}
               onChange={(e) => setNotes(e.target.value)}
               placeholder="Mô tả yêu cầu kỹ thuật, đầu ra mong muốn hoặc lưu ý quan trọng..."
-              className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none"
+              className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 disabled:bg-slate-50 disabled:text-slate-600 focus:border-blue-600 focus:outline-none"
             />
           </div>
 
           <div className="flex items-center justify-between pt-3 border-t border-slate-100">
-            {task && onDelete ? (
+            {!readOnly && task && onDelete ? (
               <button
                 type="button"
                 onClick={() => onDelete(task)}
@@ -259,14 +272,16 @@ export const TaskModal: React.FC<TaskModalProps> = ({
                 onClick={onClose}
                 className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
               >
-                Hủy
+                {readOnly ? 'Đóng' : 'Hủy'}
               </button>
-              <button
-                type="submit"
-                className="rounded-lg bg-blue-600 px-4 py-2 text-xs font-medium text-white hover:bg-blue-700"
-              >
-                {task ? 'Lưu thay đổi' : 'Tạo công việc'}
-              </button>
+              {!readOnly && (
+                <button
+                  type="submit"
+                  className="rounded-lg bg-blue-600 px-4 py-2 text-xs font-medium text-white hover:bg-blue-700"
+                >
+                  {task ? 'Lưu thay đổi' : 'Tạo công việc'}
+                </button>
+              )}
             </div>
           </div>
         </form>
