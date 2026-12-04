@@ -63,29 +63,37 @@ export async function getOrBootstrapUserProfile(params: {
       };
     }
 
-    // Only the bootstrapped Admin email can auto-create their initial profile
-    if (params.email.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase()) {
-      const name = trimStr(params.displayName || 'Quản trị viên Hoàng Gia', 120);
-      await setDoc(ref, {
-        uid: params.uid,
-        name,
-        email: params.email.toLowerCase(),
-        role: 'admin',
-        active: true,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-      return {
-        id: params.uid,
-        name,
-        email: params.email.toLowerCase(),
-        role: 'admin',
-        active: true,
-        createdAt: new Date().toISOString(),
-      };
+    const normalizedEmail = trimStr(params.email, 160).toLowerCase();
+    if (!normalizedEmail) {
+      return null;
     }
 
-    return null;
+    const isInitialAdmin =
+      normalizedEmail === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase();
+    const role: UserRole = isInitialAdmin ? 'admin' : 'viewer';
+    const fallbackName =
+      normalizedEmail.split('@')[0] ||
+      (isInitialAdmin ? 'Quản trị viên Hoàng Gia' : 'Thành viên');
+    const name = trimStr(params.displayName || fallbackName, 120);
+
+    await setDoc(ref, {
+      uid: params.uid,
+      name,
+      email: normalizedEmail,
+      role,
+      active: true,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    return {
+      id: params.uid,
+      name,
+      email: normalizedEmail,
+      role,
+      active: true,
+      createdAt: new Date().toISOString(),
+    };
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, path);
   }

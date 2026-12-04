@@ -123,7 +123,15 @@ service cloud.firestore {
         incoming().updatedAt == request.time &&
         (
           isAdmin() ||
-          (isBootstrappedAdmin() && request.auth.uid == userId && incoming().role == 'admin' && incoming().active == true)
+          (isBootstrappedAdmin() && request.auth.uid == userId && incoming().role == 'admin' && incoming().active == true) ||
+          (
+            isVerified() &&
+            request.auth.uid == userId &&
+            request.auth.token.email is string &&
+            incoming().email == request.auth.token.email.lower() &&
+            incoming().role == 'viewer' &&
+            incoming().active == true
+          )
         );
 
       allow update: if isValidId(userId) &&

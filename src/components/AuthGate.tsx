@@ -207,10 +207,10 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                     Cần xác nhận email để kích hoạt tài khoản
                   </p>
                   <p className="leading-relaxed text-amber-900">
-                    Một liên kết kích hoạt đã được gửi tới{' '}
-                    <strong className="font-semibold">{firebaseEmail}</strong>.
-                    Hãy mở hộp thư (bao gồm mục Thư rác/Spam), bấm liên kết xác
-                    nhận rồi nhấn nút bên dưới.
+                    Tài khoản{' '}
+                    <strong className="font-semibold">{firebaseEmail}</strong>{' '}
+                    chưa xác nhận địa chỉ email. Nếu bạn chưa nhận được thư, hãy bấm{' '}
+                    <strong>Gửi email xác nhận kích hoạt</strong> bên dưới, mở hộp thư (bao gồm mục Spam) để bấm liên kết rồi quay lại nhấn xác nhận.
                   </p>
                 </div>
               </div>
@@ -249,7 +249,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                   onClick={handleResend}
                   className="w-full rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-60"
                 >
-                  Gửi lại email kích hoạt
+                  Gửi email xác nhận kích hoạt
                 </button>
 
                 <button
