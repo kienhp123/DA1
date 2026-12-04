@@ -1,4 +1,4 @@
-import type { WorkspaceData } from '../types.ts';
+import type { WorkspaceData } from './types';
 
 export const SAMPLE_DATA: WorkspaceData = {
   members: [

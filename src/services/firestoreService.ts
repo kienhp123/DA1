@@ -13,7 +13,7 @@ import {
   writeBatch,
   type Unsubscribe,
 } from 'firebase/firestore';
-import { SAMPLE_DATA } from '../data/sampleData';
+import { SAMPLE_DATA } from '../sampleData';
 import {
   AuthUser,
   Member,

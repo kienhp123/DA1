@@ -9,7 +9,7 @@ import {
   type User,
 } from 'firebase/auth';
 import { AlertCircle, CheckCircle2, X } from 'lucide-react';
-import { SAMPLE_DATA } from './data/sampleData';
+import { SAMPLE_DATA } from './sampleData';
 import { auth, withSecondaryAuth } from './firebase';
 import {
   createMemberDoc,
