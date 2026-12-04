@@ -1,0 +1,782 @@
+import React, { useMemo, useState } from 'react';
+import {
+  Calendar,
+  Columns3,
+  LayoutList,
+  Plus,
+  RotateCcw,
+  Search,
+} from 'lucide-react';
+import {
+  MatrixGroupBy,
+  Member,
+  Project,
+  Task,
+  TaskStatus,
+  TaskViewMode,
+} from '../types';
+import {
+  calculateProjectProgress,
+  formatDateVN,
+  isTaskOverdue,
+  PRIORITIES,
+  TASK_STATUSES,
+} from '../utils/formatters';
+import { Avatar } from './Avatar';
+import {
+  InlineStatusSelect,
+  OverdueTag,
+  PriorityLabel,
+  STATUS_CONFIG,
+} from './StatusControl';
+
+interface TasksWorkspaceProps {
+  tasks: Task[];
+  projects: Project[];
+  members: Member[];
+  lockedProjectId?: string | null;
+  initialAssigneeFilter?: string;
+  onChangeTaskStatus: (taskId: string, status: TaskStatus) => void;
+  onEditTask: (task: Task) => void;
+  onCreateTask: (defaults?: { projectId?: string; status?: TaskStatus }) => void;
+  onOpenProject?: (projectId: string) => void;
+}
+
+export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
+  tasks,
+  projects,
+  members,
+  lockedProjectId = null,
+  initialAssigneeFilter = 'all',
+  onChangeTaskStatus,
+  onEditTask,
+  onCreateTask,
+  onOpenProject,
+}) => {
+  const [viewMode, setViewMode] = useState<TaskViewMode>('kanban');
+  const [groupBy, setGroupBy] = useState<MatrixGroupBy>(
+    lockedProjectId ? 'assignee' : 'project'
+  );
+  const [searchQuery, setSearchQuery] = useState('');
+  const [projectFilter, setProjectFilter] = useState<string>(
+    lockedProjectId || 'all'
+  );
+  const [assigneeFilter, setAssigneeFilter] = useState<string>(
+    initialAssigneeFilter
+  );
+  const [priorityFilter, setPriorityFilter] = useState<string>('all');
+  const [statusFilter, setStatusFilter] = useState<string>('all');
+
+  const [draggedTaskId, setDraggedTaskId] = useState<string | null>(null);
+  const [dragOverColumn, setDragOverColumn] = useState<TaskStatus | null>(null);
+
+  const memberMap = useMemo(() => {
+    const map = new Map<string, Member>();
+    members.forEach((m) => map.set(m.id, m));
+    return map;
+  }, [members]);
+
+  const projectMap = useMemo(() => {
+    const map = new Map<string, Project>();
+    projects.forEach((p) => map.set(p.id, p));
+    return map;
+  }, [projects]);
+
+  const effectiveProjectFilter = lockedProjectId || projectFilter;
+
+  const filteredTasks = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return tasks.filter((t) => {
+      if (effectiveProjectFilter !== 'all' && t.projectId !== effectiveProjectFilter)
+        return false;
+      if (assigneeFilter !== 'all' && t.assigneeId !== assigneeFilter) return false;
+      if (priorityFilter !== 'all' && t.priority !== priorityFilter) return false;
+      if (statusFilter !== 'all' && t.status !== statusFilter) return false;
+      if (q) {
+        const matchTitle = t.title.toLowerCase().includes(q);
+        const matchNotes = t.notes.toLowerCase().includes(q);
+        if (!matchTitle && !matchNotes) return false;
+      }
+      return true;
+    });
+  }, [
+    tasks,
+    effectiveProjectFilter,
+    assigneeFilter,
+    priorityFilter,
+    statusFilter,
+    searchQuery,
+  ]);
+
+  const hasActiveFilters =
+    searchQuery.trim() !== '' ||
+    (!lockedProjectId && projectFilter !== 'all') ||
+    assigneeFilter !== 'all' ||
+    priorityFilter !== 'all' ||
+    statusFilter !== 'all';
+
+  const resetFilters = () => {
+    setSearchQuery('');
+    if (!lockedProjectId) setProjectFilter('all');
+    setAssigneeFilter('all');
+    setPriorityFilter('all');
+    setStatusFilter('all');
+  };
+
+  // Grouping logic for Manager Matrix / List View
+  const groupedSections = useMemo(() => {
+    type GroupedSection = {
+      id: string;
+      title: string;
+      subtitle: string;
+      tasks: Task[];
+      member?: Member;
+      project?: Project;
+    };
+
+    if (groupBy === 'none') {
+      return [
+        {
+          id: 'all',
+          title: 'Tất cả công việc',
+          subtitle: `${filteredTasks.length} đầu việc`,
+          tasks: filteredTasks,
+        },
+      ] as GroupedSection[];
+    }
+
+    if (groupBy === 'project') {
+      const targetProjects = lockedProjectId
+        ? projects.filter((p) => p.id === lockedProjectId)
+        : effectiveProjectFilter !== 'all'
+        ? projects.filter((p) => p.id === effectiveProjectFilter)
+        : projects;
+
+      const sections: GroupedSection[] = targetProjects
+        .map((proj): GroupedSection => {
+          const projTasks = filteredTasks.filter((t) => t.projectId === proj.id);
+          const manager = memberMap.get(proj.managerId);
+          const { percentage, completed, total } = calculateProjectProgress(
+            proj.id,
+            tasks
+          );
+          return {
+            id: proj.id,
+            title: proj.name,
+            subtitle: `QL: ${manager?.name || 'Chưa phân công'} · Tiến độ chung ${percentage}% (${completed}/${total})`,
+            tasks: projTasks,
+            project: proj,
+          };
+        })
+        .filter((sec) => sec.tasks.length > 0 || !hasActiveFilters);
+
+      const unassignedProjectTasks = filteredTasks.filter(
+        (t) => !projectMap.has(t.projectId)
+      );
+      if (unassignedProjectTasks.length > 0) {
+        sections.push({
+          id: 'unassigned-project',
+          title: 'Chưa gắn dự án',
+          subtitle: `${unassignedProjectTasks.length} đầu việc`,
+          tasks: unassignedProjectTasks,
+        });
+      }
+      return sections;
+    }
+
+    // Group by Assignee
+    const targetMembers =
+      assigneeFilter !== 'all'
+        ? members.filter((m) => m.id === assigneeFilter)
+        : members;
+
+    const sections: GroupedSection[] = targetMembers
+      .map((mem): GroupedSection => {
+        const memTasks = filteredTasks.filter((t) => t.assigneeId === mem.id);
+        const overdueCount = memTasks.filter((t) => isTaskOverdue(t)).length;
+        return {
+          id: mem.id,
+          title: mem.name,
+          subtitle: `${mem.role} · ${memTasks.length} việc${
+            overdueCount > 0 ? ` · ${overdueCount} quá hạn` : ''
+          }`,
+          tasks: memTasks,
+          member: mem,
+        };
+      })
+      .filter((sec) => sec.tasks.length > 0 || !hasActiveFilters);
+
+    const unassignedTasks = filteredTasks.filter(
+      (t) => !t.assigneeId || !memberMap.has(t.assigneeId)
+    );
+    if (unassignedTasks.length > 0) {
+      sections.push({
+        id: 'unassigned-member',
+        title: 'Chưa phân công người thực hiện',
+        subtitle: `${unassignedTasks.length} đầu việc`,
+        tasks: unassignedTasks,
+      });
+    }
+
+    return sections;
+  }, [
+    groupBy,
+    filteredTasks,
+    projects,
+    members,
+    tasks,
+    lockedProjectId,
+    effectiveProjectFilter,
+    assigneeFilter,
+    hasActiveFilters,
+    memberMap,
+    projectMap,
+  ]);
+
+  // Drag & Drop handlers
+  const handleDragStart = (e: React.DragEvent, taskId: string) => {
+    setDraggedTaskId(taskId);
+    e.dataTransfer.setData('text/plain', taskId);
+    e.dataTransfer.effectAllowed = 'move';
+  };
+
+  const handleDragOverColumn = (e: React.DragEvent, status: TaskStatus) => {
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    if (dragOverColumn !== status) {
+      setDragOverColumn(status);
+    }
+  };
+
+  const handleDropOnColumn = (e: React.DragEvent, status: TaskStatus) => {
+    e.preventDefault();
+    const taskId = e.dataTransfer.getData('text/plain') || draggedTaskId;
+    if (taskId) {
+      onChangeTaskStatus(taskId, status);
+    }
+    setDraggedTaskId(null);
+    setDragOverColumn(null);
+  };
+
+  const handleDragEnd = () => {
+    setDraggedTaskId(null);
+    setDragOverColumn(null);
+  };
+
+  return (
+    <div className="space-y-4">
+      {/* Toolbar: View Switcher + Filters */}
+      <div className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white p-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          {/* Segmented View Switcher */}
+          <div className="flex flex-wrap items-center gap-2">
+            <div
+              role="tablist"
+              aria-label="Chế độ hiển thị công việc"
+              className="inline-flex items-center rounded-lg bg-slate-100 p-1"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={viewMode === 'kanban'}
+                onClick={() => setViewMode('kanban')}
+                className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                  viewMode === 'kanban'
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Columns3 className="h-3.5 w-3.5" />
+                <span>Bảng Kanban</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={viewMode === 'matrix'}
+                onClick={() => setViewMode('matrix')}
+                className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                  viewMode === 'matrix'
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <LayoutList className="h-3.5 w-3.5" />
+                <span>Ma trận / Danh sách</span>
+              </button>
+            </div>
+
+            {viewMode === 'matrix' && (
+              <div className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 p-1">
+                <span className="px-2 text-[11px] font-medium text-slate-500">
+                  Nhóm theo:
+                </span>
+                {!lockedProjectId && (
+                  <button
+                    type="button"
+                    onClick={() => setGroupBy('project')}
+                    className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
+                      groupBy === 'project'
+                        ? 'bg-white text-blue-700 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Dự án
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setGroupBy('assignee')}
+                  className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
+                    groupBy === 'assignee'
+                      ? 'bg-white text-blue-700 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Nhân sự
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setGroupBy('none')}
+                  className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
+                    groupBy === 'none'
+                      ? 'bg-white text-blue-700 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Không nhóm
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Search Box */}
+          <div className="relative w-full sm:w-64">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Tìm tên công việc, ghi chú..."
+              className="h-9 w-full rounded-lg border border-slate-200 bg-slate-50 pl-9 pr-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:bg-white focus:outline-none"
+            />
+          </div>
+        </div>
+
+        {/* Filter Row */}
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
+          <div className="flex flex-wrap items-center gap-2">
+            {!lockedProjectId && (
+              <select
+                aria-label="Lọc theo dự án"
+                value={projectFilter}
+                onChange={(e) => setProjectFilter(e.target.value)}
+                className="h-8 rounded-md border border-slate-200 bg-slate-50 px-2.5 text-xs font-medium text-slate-700 focus:border-blue-600 focus:bg-white focus:outline-none"
+              >
+                <option value="all">Tất cả dự án</option>
+                {projects.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+            )}
+
+            <select
+              aria-label="Lọc theo người thực hiện"
+              value={assigneeFilter}
+              onChange={(e) => setAssigneeFilter(e.target.value)}
+              className="h-8 rounded-md border border-slate-200 bg-slate-50 px-2.5 text-xs font-medium text-slate-700 focus:border-blue-600 focus:bg-white focus:outline-none"
+            >
+              <option value="all">Tất cả nhân sự</option>
+              {members.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.name}
+                </option>
+              ))}
+            </select>
+
+            <select
+              aria-label="Lọc theo độ ưu tiên"
+              value={priorityFilter}
+              onChange={(e) => setPriorityFilter(e.target.value)}
+              className="h-8 rounded-md border border-slate-200 bg-slate-50 px-2.5 text-xs font-medium text-slate-700 focus:border-blue-600 focus:bg-white focus:outline-none"
+            >
+              <option value="all">Mọi độ ưu tiên</option>
+              {PRIORITIES.map((p) => (
+                <option key={p} value={p}>
+                  Ưu tiên: {p}
+                </option>
+              ))}
+            </select>
+
+            <select
+              aria-label="Lọc theo trạng thái"
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+              className="h-8 rounded-md border border-slate-200 bg-slate-50 px-2.5 text-xs font-medium text-slate-700 focus:border-blue-600 focus:bg-white focus:outline-none"
+            >
+              <option value="all">Tất cả trạng thái</option>
+              {TASK_STATUSES.map((s) => (
+                <option key={s} value={s}>
+                  {s}
+                </option>
+              ))}
+            </select>
+
+            {hasActiveFilters && (
+              <button
+                type="button"
+                onClick={resetFilters}
+                className="inline-flex h-8 items-center gap-1 rounded-md px-2.5 text-xs font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                <span>Xóa bộ lọc</span>
+              </button>
+            )}
+          </div>
+
+          <span className="text-xs text-slate-500 tabular-nums">
+            <strong className="font-semibold text-slate-900">{filteredTasks.length}</strong>{' '}
+            công việc
+          </span>
+        </div>
+      </div>
+
+      {/* View 1: Kanban Board */}
+      {viewMode === 'kanban' ? (
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4 items-start">
+          {TASK_STATUSES.map((status) => {
+            const colTasks = filteredTasks.filter((t) => t.status === status);
+            const cfg = STATUS_CONFIG[status];
+            const StatusIcon = cfg.icon;
+            const isDropTarget = dragOverColumn === status;
+
+            return (
+              <div
+                key={status}
+                onDragOver={(e) => handleDragOverColumn(e, status)}
+                onDragLeave={() => setDragOverColumn(null)}
+                onDrop={(e) => handleDropOnColumn(e, status)}
+                className={`flex flex-col rounded-xl border transition-colors min-h-[260px] ${
+                  isDropTarget
+                    ? 'border-blue-500 bg-blue-50/40'
+                    : 'border-slate-200 bg-slate-100/65'
+                }`}
+              >
+                {/* Column Header */}
+                <div className="flex items-center justify-between px-3.5 py-3 border-b border-slate-200/80">
+                  <div className="flex items-center gap-2">
+                    <StatusIcon className={`h-4 w-4 ${cfg.textClass}`} />
+                    <h3 className="text-xs font-semibold text-slate-900">
+                      {status}
+                    </h3>
+                    <span className="font-mono text-xs text-slate-500 tabular-nums">
+                      {colTasks.length}
+                    </span>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onCreateTask({
+                        projectId: lockedProjectId || undefined,
+                        status,
+                      })
+                    }
+                    className="rounded-md p-1 text-slate-500 hover:bg-white hover:text-slate-900 transition-colors"
+                    title={`Thêm việc vào cột ${status}`}
+                    aria-label={`Thêm việc vào cột ${status}`}
+                  >
+                    <Plus className="h-4 w-4" />
+                  </button>
+                </div>
+
+                {/* Column Cards */}
+                <div className="flex-1 space-y-2.5 p-2.5">
+                  {colTasks.length === 0 ? (
+                    <div className="flex h-28 items-center justify-center rounded-lg border border-dashed border-slate-300/80 px-3 text-center text-xs text-slate-400">
+                      Kéo thẻ vào đây hoặc bấm + để thêm việc
+                    </div>
+                  ) : (
+                    colTasks.map((task) => {
+                      const project = projectMap.get(task.projectId);
+                      const assignee = memberMap.get(task.assigneeId);
+                      const overdue = isTaskOverdue(task);
+                      const isDragging = draggedTaskId === task.id;
+
+                      return (
+                        <article
+                          key={task.id}
+                          draggable
+                          onDragStart={(e) => handleDragStart(e, task.id)}
+                          onDragEnd={handleDragEnd}
+                          onClick={() => onEditTask(task)}
+                          className={`group cursor-pointer rounded-lg border border-slate-200 bg-white p-3.5 transition-all hover:border-slate-300 ${
+                            isDragging ? 'opacity-50' : ''
+                          }`}
+                        >
+                          {/* Unboxed Metadata Line */}
+                          <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500">
+                            <span className="truncate font-medium">
+                              {!lockedProjectId && project
+                                ? project.name
+                                : formatDateVN(task.dueDate)}
+                            </span>
+                            <PriorityLabel priority={task.priority} />
+                          </div>
+
+                          {/* Task Title */}
+                          <h4 className="mt-1.5 text-sm font-semibold text-slate-900 group-hover:text-blue-700 leading-snug">
+                            {task.title}
+                          </h4>
+
+                          {/* Brief Note */}
+                          {task.notes && (
+                            <p className="mt-1.5 line-clamp-2 text-xs text-slate-500 leading-relaxed">
+                              {task.notes}
+                            </p>
+                          )}
+
+                          {/* Footer: Assignee + Due Date + Quick Status Switch */}
+                          <div className="mt-3 pt-2.5 border-t border-slate-100 flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2 min-w-0">
+                              {assignee ? (
+                                <>
+                                  <Avatar
+                                    name={assignee.name}
+                                    color={assignee.color}
+                                    size="xs"
+                                  />
+                                  <span className="truncate text-xs text-slate-700">
+                                    {assignee.name}
+                                  </span>
+                                </>
+                              ) : (
+                                <span className="text-xs text-slate-400">
+                                  Chưa giao
+                                </span>
+                              )}
+                            </div>
+
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              {overdue ? (
+                                <OverdueTag label={formatDateVN(task.dueDate)} />
+                              ) : (
+                                <span className="inline-flex items-center gap-1 font-mono text-[11px] text-slate-500 tabular-nums">
+                                  <Calendar className="h-3 w-3 text-slate-400" />
+                                  {formatDateVN(task.dueDate)}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+
+                          {/* Quick Inline Status Selector */}
+                          <div
+                            className="mt-2.5 flex items-center justify-between gap-2"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <span className="text-[11px] text-slate-400">
+                              Chuyển nhanh:
+                            </span>
+                            <InlineStatusSelect
+                              value={task.status}
+                              onChange={(nextStatus) =>
+                                onChangeTaskStatus(task.id, nextStatus)
+                              }
+                            />
+                          </div>
+                        </article>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      ) : (
+        /* View 2: Manager Matrix / Grouped List View */
+        <div className="space-y-4">
+          {groupedSections.length === 0 ? (
+            <div className="rounded-xl border border-slate-200 bg-white px-6 py-12 text-center">
+              <p className="text-sm font-medium text-slate-700">
+                Không có công việc nào khớp với bộ lọc hiện tại.
+              </p>
+              <button
+                type="button"
+                onClick={() =>
+                  hasActiveFilters
+                    ? resetFilters()
+                    : onCreateTask({ projectId: lockedProjectId || undefined })
+                }
+                className="mt-3 inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-4 py-2 text-xs font-medium text-white hover:bg-blue-700"
+              >
+                {hasActiveFilters ? 'Xóa bộ lọc' : 'Tạo công việc mới'}
+              </button>
+            </div>
+          ) : (
+            groupedSections.map((section) => (
+              <section
+                key={section.id}
+                className="rounded-xl border border-slate-200 bg-white overflow-hidden"
+              >
+                {/* Group Header */}
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-slate-50/80 px-5 py-3">
+                  <div className="flex items-center gap-3 min-w-0">
+                    {section.member && (
+                      <Avatar
+                        name={section.member.name}
+                        color={section.member.color}
+                        size="md"
+                      />
+                    )}
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        {section.project && onOpenProject ? (
+                          <button
+                            type="button"
+                            onClick={() => onOpenProject(section.project!.id)}
+                            className="truncate text-sm font-semibold text-slate-900 hover:text-blue-600 text-left"
+                          >
+                            {section.title}
+                          </button>
+                        ) : (
+                          <h3 className="truncate text-sm font-semibold text-slate-900">
+                            {section.title}
+                          </h3>
+                        )}
+                      </div>
+                      <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
+                        {section.subtitle}
+                      </p>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onCreateTask({
+                        projectId: section.project?.id || lockedProjectId || undefined,
+                      })
+                    }
+                    className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    <span>Thêm việc</span>
+                  </button>
+                </div>
+
+                {/* Group Table */}
+                {section.tasks.length === 0 ? (
+                  <div className="px-5 py-6 text-xs text-slate-400">
+                    Chưa có công việc nào trong nhóm này.
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse">
+                      <thead>
+                        <tr className="border-b border-slate-200 text-[11px] font-medium text-slate-500">
+                          <th className="py-2 pl-5 pr-3">Tên công việc &amp; Ghi chú</th>
+                          {groupBy !== 'project' && !lockedProjectId && (
+                            <th className="py-2 px-3">Dự án</th>
+                          )}
+                          {groupBy !== 'assignee' && (
+                            <th className="py-2 px-3">Người thực hiện</th>
+                          )}
+                          <th className="py-2 px-3">Ưu tiên</th>
+                          <th className="py-2 px-3">Trạng thái</th>
+                          <th className="py-2 pl-3 pr-5 text-right">Hạn chót</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 text-sm">
+                        {section.tasks.map((task) => {
+                          const project = projectMap.get(task.projectId);
+                          const assignee = memberMap.get(task.assigneeId);
+                          const overdue = isTaskOverdue(task);
+
+                          return (
+                            <tr
+                              key={task.id}
+                              onClick={() => onEditTask(task)}
+                              className="cursor-pointer transition-colors hover:bg-slate-50"
+                            >
+                              <td className="py-3 pl-5 pr-3 max-w-[360px]">
+                                <div className="font-medium text-slate-900">
+                                  {task.title}
+                                </div>
+                                {task.notes && (
+                                  <div className="text-xs text-slate-500 truncate mt-0.5">
+                                    {task.notes}
+                                  </div>
+                                )}
+                              </td>
+
+                              {groupBy !== 'project' && !lockedProjectId && (
+                                <td className="py-3 px-3 text-xs text-slate-600 max-w-[200px] truncate">
+                                  {project?.name || '—'}
+                                </td>
+                              )}
+
+                              {groupBy !== 'assignee' && (
+                                <td className="py-3 px-3 whitespace-nowrap">
+                                  {assignee ? (
+                                    <div className="flex items-center gap-2">
+                                      <Avatar
+                                        name={assignee.name}
+                                        color={assignee.color}
+                                        size="xs"
+                                      />
+                                      <span className="text-xs font-medium text-slate-700">
+                                        {assignee.name}
+                                      </span>
+                                    </div>
+                                  ) : (
+                                    <span className="text-xs text-slate-400">
+                                      Chưa phân công
+                                    </span>
+                                  )}
+                                </td>
+                              )}
+
+                              <td className="py-3 px-3">
+                                <PriorityLabel priority={task.priority} />
+                              </td>
+
+                              <td className="py-3 px-3">
+                                <InlineStatusSelect
+                                  value={task.status}
+                                  onChange={(nextStatus) =>
+                                    onChangeTaskStatus(task.id, nextStatus)
+                                  }
+                                />
+                              </td>
+
+                              <td className="py-3 pl-3 pr-5 text-right whitespace-nowrap">
+                                <div className="inline-flex flex-col items-end">
+                                  <span
+                                    className={`font-mono text-xs tabular-nums ${
+                                      overdue
+                                        ? 'font-semibold text-rose-700'
+                                        : 'text-slate-600'
+                                    }`}
+                                  >
+                                    {formatDateVN(task.dueDate)}
+                                  </span>
+                                  {overdue && <OverdueTag />}
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </section>
+            ))
+          )}
+        </div>
+      )}
+    </div>
+  );
+};

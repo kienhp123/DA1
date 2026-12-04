@@ -1,0 +1,676 @@
+import React, { useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  ArrowUpRight,
+  CheckCircle2,
+  FolderKanban,
+  Layers,
+  RotateCcw,
+} from 'lucide-react';
+import { Member, Project, Task, TaskStatus } from '../types';
+import {
+  calculateProjectProgress,
+  formatDateVN,
+  isTaskOverdue,
+  TASK_STATUSES,
+} from '../utils/formatters';
+import { Avatar } from './Avatar';
+import {
+  InlineStatusSelect,
+  OverdueTag,
+  PriorityLabel,
+  STATUS_CONFIG,
+} from './StatusControl';
+
+interface DashboardViewProps {
+  projects: Project[];
+  members: Member[];
+  tasks: Task[];
+  onChangeTaskStatus: (taskId: string, status: TaskStatus) => void;
+  onEditTask: (task: Task) => void;
+  onCreateTask: () => void;
+  onOpenProject: (projectId: string) => void;
+  onJumpToTasksWithMember: (memberId: string) => void;
+}
+
+export const DashboardView: React.FC<DashboardViewProps> = ({
+  projects,
+  members,
+  tasks,
+  onChangeTaskStatus,
+  onEditTask,
+  onCreateTask,
+  onOpenProject,
+  onJumpToTasksWithMember,
+}) => {
+  const [filterProjectId, setFilterProjectId] = useState<string>('all');
+  const [filterAssigneeId, setFilterAssigneeId] = useState<string>('all');
+  const [filterStatus, setFilterStatus] = useState<string>('all');
+
+  const memberMap = useMemo(() => {
+    const map = new Map<string, Member>();
+    members.forEach((m) => map.set(m.id, m));
+    return map;
+  }, [members]);
+
+  const projectMap = useMemo(() => {
+    const map = new Map<string, Project>();
+    projects.forEach((p) => map.set(p.id, p));
+    return map;
+  }, [projects]);
+
+  const filteredTasks = useMemo(() => {
+    return tasks.filter((task) => {
+      if (filterProjectId !== 'all' && task.projectId !== filterProjectId) return false;
+      if (filterAssigneeId !== 'all' && task.assigneeId !== filterAssigneeId) return false;
+      if (filterStatus !== 'all' && task.status !== filterStatus) return false;
+      return true;
+    });
+  }, [tasks, filterProjectId, filterAssigneeId, filterStatus]);
+
+  const kpis = useMemo(() => {
+    const activeTasks = tasks.filter((t) => t.status !== 'Hoàn thành');
+    const completedTasks = tasks.filter((t) => t.status === 'Hoàn thành');
+    const overdueTasks = tasks.filter((t) => isTaskOverdue(t));
+    const inProgressCount = tasks.filter((t) => t.status === 'Đang thực hiện').length;
+    const reviewCount = tasks.filter((t) => t.status === 'Chờ duyệt').length;
+    const completionRate =
+      tasks.length > 0 ? Math.round((completedTasks.length / tasks.length) * 100) : 0;
+
+    return {
+      totalProjects: projects.length,
+      activeCount: activeTasks.length,
+      inProgressCount,
+      reviewCount,
+      completedCount: completedTasks.length,
+      completionRate,
+      overdueCount: overdueTasks.length,
+    };
+  }, [projects, tasks]);
+
+  const workloadRows = useMemo(() => {
+    // Respect Project & Status filters in workload table if selected
+    const baseTasks = tasks.filter((t) => {
+      if (filterProjectId !== 'all' && t.projectId !== filterProjectId) return false;
+      if (filterStatus !== 'all' && t.status !== filterStatus) return false;
+      return true;
+    });
+
+    return members
+      .map((member) => {
+        const assigned = baseTasks.filter((t) => t.assigneeId === member.id);
+        const todo = assigned.filter((t) => t.status === 'Cần làm').length;
+        const inProgress = assigned.filter((t) => t.status === 'Đang thực hiện').length;
+        const review = assigned.filter((t) => t.status === 'Chờ duyệt').length;
+        const done = assigned.filter((t) => t.status === 'Hoàn thành').length;
+        const overdue = assigned.filter((t) => isTaskOverdue(t)).length;
+
+        return {
+          member,
+          total: assigned.length,
+          todo,
+          inProgress,
+          review,
+          done,
+          overdue,
+          active: todo + inProgress + review,
+        };
+      })
+      .sort((a, b) => b.active - a.active || b.total - a.total);
+  }, [members, tasks, filterProjectId, filterStatus]);
+
+  const hasFilters =
+    filterProjectId !== 'all' || filterAssigneeId !== 'all' || filterStatus !== 'all';
+
+  const resetFilters = () => {
+    setFilterProjectId('all');
+    setFilterAssigneeId('all');
+    setFilterStatus('all');
+  };
+
+  // Sort filtered tasks: overdue first, then priority Cao -> Trung bình -> Thấp, then due date
+  const sortedFilteredTasks = useMemo(() => {
+    const priorityRank = { Cao: 0, 'Trung bình': 1, Thấp: 2 };
+    return [...filteredTasks].sort((a, b) => {
+      const aDone = a.status === 'Hoàn thành' ? 1 : 0;
+      const bDone = b.status === 'Hoàn thành' ? 1 : 0;
+      if (aDone !== bDone) return aDone - bDone;
+
+      const aOverdue = isTaskOverdue(a) ? 0 : 1;
+      const bOverdue = isTaskOverdue(b) ? 0 : 1;
+      if (aOverdue !== bOverdue) return aOverdue - bOverdue;
+
+      if (priorityRank[a.priority] !== priorityRank[b.priority]) {
+        return priorityRank[a.priority] - priorityRank[b.priority];
+      }
+      return (a.dueDate || '9999-12-31').localeCompare(b.dueDate || '9999-12-31');
+    });
+  }, [filteredTasks]);
+
+  return (
+    <div className="space-y-6">
+      {/* Page Intro */}
+      <div className="flex flex-col gap-1 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+            Tổng quan điều hành
+          </h1>
+          <p className="mt-1 text-sm text-slate-500">
+            Theo dõi tiến độ dự án, công việc trọng tâm và phân bổ khối lượng theo từng nhân sự.
+          </p>
+        </div>
+        <div className="text-xs text-slate-500 tabular-nums">
+          Cập nhật ngày {formatDateVN(new Date().toISOString().slice(0, 10))}
+        </div>
+      </div>
+
+      {/* KPI Strip — Single unified hairline container */}
+      <section
+        aria-label="Chỉ số tổng quan"
+        className="grid grid-cols-1 divide-y divide-slate-200 rounded-xl border border-slate-200 bg-white sm:grid-cols-2 sm:divide-y-0 sm:divide-x lg:grid-cols-4"
+      >
+        <div className="p-5">
+          <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+            <span>Tổng số dự án</span>
+            <FolderKanban className="h-4 w-4 text-slate-400" />
+          </div>
+          <div className="mt-2.5 flex items-baseline gap-2">
+            <span className="text-3xl font-bold tracking-tight text-slate-900 tabular-nums">
+              {kpis.totalProjects}
+            </span>
+            <span className="text-xs text-slate-500">dự án</span>
+          </div>
+          <p className="mt-2 text-xs text-slate-500 tabular-nums">
+            {tasks.length} đầu việc trên toàn bộ dự án
+          </p>
+        </div>
+
+        <div className="p-5 sm:border-t lg:border-t-0 border-slate-200">
+          <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+            <span>Công việc đang xử lý</span>
+            <Layers className="h-4 w-4 text-blue-600" />
+          </div>
+          <div className="mt-2.5 flex items-baseline gap-2">
+            <span className="text-3xl font-bold tracking-tight text-slate-900 tabular-nums">
+              {kpis.activeCount}
+            </span>
+            <span className="text-xs text-slate-500">chưa xong</span>
+          </div>
+          <p className="mt-2 text-xs text-slate-500 tabular-nums">
+            {kpis.inProgressCount} đang thực hiện · {kpis.reviewCount} chờ duyệt
+          </p>
+        </div>
+
+        <div className="p-5 sm:border-t lg:border-t-0 border-slate-200">
+          <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+            <span>Đã hoàn thành</span>
+            <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+          </div>
+          <div className="mt-2.5 flex items-baseline gap-2">
+            <span className="text-3xl font-bold tracking-tight text-emerald-700 tabular-nums">
+              {kpis.completedCount}
+            </span>
+            <span className="text-xs font-medium text-emerald-700 tabular-nums">
+              ({kpis.completionRate}%)
+            </span>
+          </div>
+          <p className="mt-2 text-xs text-slate-500">
+            Tỉ lệ hoàn thành chung toàn đội
+          </p>
+        </div>
+
+        <div className="p-5 sm:border-t lg:border-t-0 border-slate-200">
+          <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+            <span>Công việc quá hạn</span>
+            <AlertTriangle
+              className={`h-4 w-4 ${
+                kpis.overdueCount > 0 ? 'text-rose-600' : 'text-slate-400'
+              }`}
+            />
+          </div>
+          <div className="mt-2.5 flex items-baseline gap-2">
+            <span
+              className={`text-3xl font-bold tracking-tight tabular-nums ${
+                kpis.overdueCount > 0 ? 'text-rose-700' : 'text-slate-900'
+              }`}
+            >
+              {kpis.overdueCount}
+            </span>
+            <span className="text-xs text-slate-500">việc</span>
+          </div>
+          <p className="mt-2 text-xs text-slate-500">
+            {kpis.overdueCount > 0
+              ? 'Cần ưu tiên xử lý hoặc dời hạn'
+              : 'Tất cả công việc đang đúng tiến độ'}
+          </p>
+        </div>
+      </section>
+
+      {/* Quick Filter Bar */}
+      <section
+        aria-label="Bộ lọc nhanh"
+        className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3"
+      >
+        <div className="flex flex-wrap items-center gap-2.5">
+          <span className="text-xs font-semibold text-slate-600 mr-1">
+            Lọc nhanh:
+          </span>
+
+          <select
+            aria-label="Lọc theo dự án"
+            value={filterProjectId}
+            onChange={(e) => setFilterProjectId(e.target.value)}
+            className="h-9 rounded-lg border border-slate-200 bg-slate-50 px-3 text-xs font-medium text-slate-700 focus:border-blue-600 focus:bg-white focus:outline-none"
+          >
+            <option value="all">Tất cả dự án</option>
+            {projects.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+          </select>
+
+          <select
+            aria-label="Lọc theo người thực hiện"
+            value={filterAssigneeId}
+            onChange={(e) => setFilterAssigneeId(e.target.value)}
+            className="h-9 rounded-lg border border-slate-200 bg-slate-50 px-3 text-xs font-medium text-slate-700 focus:border-blue-600 focus:bg-white focus:outline-none"
+          >
+            <option value="all">Tất cả nhân sự</option>
+            {members.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.name}
+              </option>
+            ))}
+          </select>
+
+          <select
+            aria-label="Lọc theo trạng thái"
+            value={filterStatus}
+            onChange={(e) => setFilterStatus(e.target.value)}
+            className="h-9 rounded-lg border border-slate-200 bg-slate-50 px-3 text-xs font-medium text-slate-700 focus:border-blue-600 focus:bg-white focus:outline-none"
+          >
+            <option value="all">Tất cả trạng thái</option>
+            {TASK_STATUSES.map((st) => (
+              <option key={st} value={st}>
+                {st}
+              </option>
+            ))}
+          </select>
+
+          {hasFilters && (
+            <button
+              type="button"
+              onClick={resetFilters}
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition-colors whitespace-nowrap"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              <span>Xóa bộ lọc</span>
+            </button>
+          )}
+        </div>
+
+        <div className="text-xs text-slate-500 tabular-nums">
+          Hiển thị <span className="font-semibold text-slate-900">{filteredTasks.length}</span> /{' '}
+          {tasks.length} công việc
+        </div>
+      </section>
+
+      {/* Main 2-Column Executive Grid: Workload + Project Health */}
+      <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
+        {/* Workload by Member */}
+        <section className="xl:col-span-8 rounded-xl border border-slate-200 bg-white overflow-hidden">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-5 py-4">
+            <div>
+              <h2 className="text-base font-semibold text-slate-900">
+                Khối lượng công việc theo nhân sự
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Phân bổ đầu việc và trạng thái hiện tại của từng thành viên
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-500">
+              {TASK_STATUSES.map((status) => (
+                <span key={status} className="inline-flex items-center gap-1.5">
+                  <span
+                    className={`h-2 w-2 rounded-xs ${STATUS_CONFIG[status].barClass}`}
+                    aria-hidden="true"
+                  />
+                  <span>{status}</span>
+                </span>
+              ))}
+            </div>
+          </div>
+
+          {workloadRows.length === 0 ? (
+            <div className="px-5 py-10 text-center text-sm text-slate-500">
+              Chưa có nhân sự nào trong hệ thống.
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-slate-200 bg-slate-50/70 text-xs font-medium text-slate-500">
+                    <th className="py-2.5 pl-5 pr-3">Nhân sự</th>
+                    <th className="py-2.5 px-3 w-44">Phân bổ trạng thái</th>
+                    <th className="py-2.5 px-2.5 text-right tabular-nums">Tổng</th>
+                    <th className="py-2.5 px-2.5 text-right tabular-nums">Cần làm</th>
+                    <th className="py-2.5 px-2.5 text-right tabular-nums">Đang làm</th>
+                    <th className="py-2.5 px-2.5 text-right tabular-nums">Chờ duyệt</th>
+                    <th className="py-2.5 px-2.5 text-right tabular-nums">Xong</th>
+                    <th className="py-2.5 pl-2.5 pr-5 text-right tabular-nums">Quá hạn</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-sm">
+                  {workloadRows.map((row) => {
+                    const isSelected = filterAssigneeId === row.member.id;
+                    return (
+                      <tr
+                        key={row.member.id}
+                        className={`transition-colors hover:bg-slate-50 ${
+                          isSelected ? 'bg-blue-50/50' : ''
+                        }`}
+                      >
+                        <td className="py-3 pl-5 pr-3">
+                          <div className="flex items-center gap-2.5 min-w-[180px]">
+                            <Avatar
+                              name={row.member.name}
+                              color={row.member.color}
+                              size="md"
+                            />
+                            <div className="min-w-0">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setFilterAssigneeId(
+                                    isSelected ? 'all' : row.member.id
+                                  )
+                                }
+                                className="block truncate font-medium text-slate-900 hover:text-blue-600 text-left"
+                                title="Lọc bảng công việc bên dưới theo nhân sự này"
+                              >
+                                {row.member.name}
+                              </button>
+                              <span className="block truncate text-xs text-slate-500">
+                                {row.member.role}
+                              </span>
+                            </div>
+                          </div>
+                        </td>
+
+                        <td className="py-3 px-3">
+                          {row.total === 0 ? (
+                            <div className="h-2 w-full rounded-full bg-slate-100" />
+                          ) : (
+                            <div
+                              className="flex h-2 w-full overflow-hidden rounded-full bg-slate-100"
+                              title={`Cần làm: ${row.todo}, Đang thực hiện: ${row.inProgress}, Chờ duyệt: ${row.review}, Hoàn thành: ${row.done}`}
+                            >
+                              {row.done > 0 && (
+                                <div
+                                  className="bg-emerald-600"
+                                  style={{ width: `${(row.done / row.total) * 100}%` }}
+                                />
+                              )}
+                              {row.review > 0 && (
+                                <div
+                                  className="bg-amber-500"
+                                  style={{ width: `${(row.review / row.total) * 100}%` }}
+                                />
+                              )}
+                              {row.inProgress > 0 && (
+                                <div
+                                  className="bg-blue-600"
+                                  style={{ width: `${(row.inProgress / row.total) * 100}%` }}
+                                />
+                              )}
+                              {row.todo > 0 && (
+                                <div
+                                  className="bg-slate-400"
+                                  style={{ width: `${(row.todo / row.total) * 100}%` }}
+                                />
+                              )}
+                            </div>
+                          )}
+                        </td>
+
+                        <td className="py-3 px-2.5 text-right font-semibold text-slate-900 tabular-nums">
+                          {row.total}
+                        </td>
+                        <td className="py-3 px-2.5 text-right text-slate-600 tabular-nums">
+                          {row.todo}
+                        </td>
+                        <td className="py-3 px-2.5 text-right font-medium text-blue-700 tabular-nums">
+                          {row.inProgress}
+                        </td>
+                        <td className="py-3 px-2.5 text-right text-amber-700 tabular-nums">
+                          {row.review}
+                        </td>
+                        <td className="py-3 px-2.5 text-right text-emerald-700 tabular-nums">
+                          {row.done}
+                        </td>
+                        <td className="py-3 pl-2.5 pr-5 text-right tabular-nums">
+                          {row.overdue > 0 ? (
+                            <span className="font-semibold text-rose-700">
+                              {row.overdue}
+                            </span>
+                          ) : (
+                            <span className="text-slate-400">0</span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+
+        {/* Project Progress Summary */}
+        <section className="xl:col-span-4 rounded-xl border border-slate-200 bg-white flex flex-col">
+          <div className="border-b border-slate-200 px-5 py-4">
+            <h2 className="text-base font-semibold text-slate-900">
+              Tiến độ dự án
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Tự động tính theo tỉ lệ đầu việc hoàn thành
+            </p>
+          </div>
+
+          <div className="divide-y divide-slate-100 flex-1">
+            {projects.length === 0 ? (
+              <div className="px-5 py-10 text-center text-sm text-slate-500">
+                Chưa có dự án nào.
+              </div>
+            ) : (
+              projects.map((proj) => {
+                const { total, completed, percentage } = calculateProjectProgress(
+                  proj.id,
+                  tasks
+                );
+                const manager = memberMap.get(proj.managerId);
+
+                return (
+                  <button
+                    key={proj.id}
+                    type="button"
+                    onClick={() => onOpenProject(proj.id)}
+                    className="block w-full px-5 py-4 text-left hover:bg-slate-50 transition-colors group"
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <span className="text-sm font-semibold text-slate-900 group-hover:text-blue-600 transition-colors">
+                        {proj.name}
+                      </span>
+                      <ArrowUpRight className="h-4 w-4 shrink-0 text-slate-400 group-hover:text-blue-600" />
+                    </div>
+
+                    <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                      <span>QL: {manager?.name || 'Chưa phân công'}</span>
+                      <span aria-hidden="true">·</span>
+                      <span className="tabular-nums">
+                        Hạn {formatDateVN(proj.endDate)}
+                      </span>
+                    </div>
+
+                    <div className="mt-3 flex items-center gap-3">
+                      <div className="h-2 flex-1 overflow-hidden rounded-full bg-slate-100">
+                        <div
+                          className="h-full rounded-full bg-blue-600 transition-all duration-300"
+                          style={{ width: `${percentage}%` }}
+                        />
+                      </div>
+                      <span className="w-20 text-right font-mono text-xs font-medium text-slate-700 tabular-nums">
+                        {percentage}% ({completed}/{total})
+                      </span>
+                    </div>
+                  </button>
+                );
+              })
+            )}
+          </div>
+        </section>
+      </div>
+
+      {/* Filtered Tasks Overview Table */}
+      <section className="rounded-xl border border-slate-200 bg-white overflow-hidden">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-5 py-4">
+          <div>
+            <h2 className="text-base font-semibold text-slate-900">
+              Danh sách công việc trọng tâm
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Ưu tiên hiển thị công việc quá hạn và độ ưu tiên cao lên đầu
+            </p>
+          </div>
+          {filterAssigneeId !== 'all' && (
+            <button
+              type="button"
+              onClick={() => onJumpToTasksWithMember(filterAssigneeId)}
+              className="text-xs font-medium text-blue-600 hover:text-blue-700 whitespace-nowrap"
+            >
+              Mở trong bảng Công việc &rarr;
+            </button>
+          )}
+        </div>
+
+        {sortedFilteredTasks.length === 0 ? (
+          <div className="px-5 py-12 text-center">
+            <p className="text-sm font-medium text-slate-700">
+              Không tìm thấy công việc phù hợp với bộ lọc hiện tại.
+            </p>
+            <div className="mt-3 flex items-center justify-center gap-2">
+              {hasFilters ? (
+                <button
+                  type="button"
+                  onClick={resetFilters}
+                  className="rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                >
+                  Xóa bộ lọc
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={onCreateTask}
+                  className="rounded-lg bg-blue-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-blue-700"
+                >
+                  Tạo công việc đầu tiên
+                </button>
+              )}
+            </div>
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="border-b border-slate-200 bg-slate-50/70 text-xs font-medium text-slate-500">
+                  <th className="py-2.5 pl-5 pr-3">Công việc</th>
+                  <th className="py-2.5 px-3">Dự án</th>
+                  <th className="py-2.5 px-3">Người thực hiện</th>
+                  <th className="py-2.5 px-3">Ưu tiên</th>
+                  <th className="py-2.5 px-3">Trạng thái</th>
+                  <th className="py-2.5 pl-3 pr-5 text-right">Hạn chót</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 text-sm">
+                {sortedFilteredTasks.map((task) => {
+                  const project = projectMap.get(task.projectId);
+                  const assignee = memberMap.get(task.assigneeId);
+                  const overdue = isTaskOverdue(task);
+
+                  return (
+                    <tr
+                      key={task.id}
+                      onClick={() => onEditTask(task)}
+                      className="cursor-pointer transition-colors hover:bg-slate-50"
+                    >
+                      <td className="py-3 pl-5 pr-3 max-w-[340px]">
+                        <div className="font-medium text-slate-900 truncate">
+                          {task.title}
+                        </div>
+                        {task.notes && (
+                          <div className="text-xs text-slate-500 truncate mt-0.5">
+                            {task.notes}
+                          </div>
+                        )}
+                      </td>
+
+                      <td className="py-3 px-3 text-xs text-slate-600 max-w-[200px] truncate">
+                        {project?.name || '—'}
+                      </td>
+
+                      <td className="py-3 px-3">
+                        {assignee ? (
+                          <div className="flex items-center gap-2 whitespace-nowrap">
+                            <Avatar
+                              name={assignee.name}
+                              color={assignee.color}
+                              size="xs"
+                            />
+                            <span className="text-xs font-medium text-slate-700">
+                              {assignee.name}
+                            </span>
+                          </div>
+                        ) : (
+                          <span className="text-xs text-slate-400">Chưa giao</span>
+                        )}
+                      </td>
+
+                      <td className="py-3 px-3">
+                        <PriorityLabel priority={task.priority} />
+                      </td>
+
+                      <td className="py-3 px-3">
+                        <InlineStatusSelect
+                          value={task.status}
+                          onChange={(nextStatus) =>
+                            onChangeTaskStatus(task.id, nextStatus)
+                          }
+                        />
+                      </td>
+
+                      <td className="py-3 pl-3 pr-5 text-right whitespace-nowrap">
+                        <div className="inline-flex flex-col items-end">
+                          <span
+                            className={`font-mono text-xs tabular-nums ${
+                              overdue
+                                ? 'font-semibold text-rose-700'
+                                : 'text-slate-600'
+                            }`}
+                          >
+                            {formatDateVN(task.dueDate)}
+                          </span>
+                          {overdue && <OverdueTag />}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+    </div>
+  );
+};
