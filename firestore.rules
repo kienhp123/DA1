@@ -84,7 +84,8 @@ service cloud.firestore {
 
     function isValidProject(data) {
       return data.keys().hasAll(['name', 'description', 'startDate', 'endDate', 'managerId', 'createdBy', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['name', 'description', 'startDate', 'endDate', 'managerId', 'createdBy', 'createdByName', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['code', 'name', 'description', 'startDate', 'endDate', 'managerId', 'createdBy', 'createdByName', 'createdAt', 'updatedAt']) &&
+        (!('code' in data) || (data.code is string && data.code.size() <= 30)) &&
         data.name is string && data.name.size() >= 1 && data.name.size() <= 200 &&
         data.description is string && data.description.size() <= 1500 &&
         data.startDate is string && data.startDate.size() <= 20 &&
@@ -115,7 +116,8 @@ service cloud.firestore {
 
     function isValidTaskTemplate(data) {
       return data.keys().hasAll(['code', 'title', 'notes', 'createdBy', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['code', 'title', 'notes', 'createdBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['projectId', 'code', 'title', 'notes', 'createdBy', 'createdAt', 'updatedAt']) &&
+        (!('projectId' in data) || data.projectId == '' || isValidId(data.projectId)) &&
         data.code is string && data.code.size() >= 1 && data.code.size() <= 40 &&
         data.title is string && data.title.size() >= 1 && data.title.size() <= 240 &&
         data.notes is string && data.notes.size() <= 2000 &&
@@ -221,7 +223,7 @@ service cloud.firestore {
         incoming().createdBy == existing().createdBy &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'startDate', 'endDate', 'managerId', 'updatedAt']);
+        incoming().diff(existing()).affectedKeys().hasOnly(['code', 'name', 'description', 'startDate', 'endDate', 'managerId', 'updatedAt']);
 
       allow delete: if isValidId(projectId) && isAdmin();
     }
@@ -282,7 +284,7 @@ service cloud.firestore {
         incoming().createdBy == existing().createdBy &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['code', 'title', 'notes', 'updatedAt']);
+        incoming().diff(existing()).affectedKeys().hasOnly(['projectId', 'code', 'title', 'notes', 'updatedAt']);
 
       allow delete: if isValidId(templateId) && isAdmin();
     }

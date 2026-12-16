@@ -139,6 +139,109 @@ export function generateId(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
 }
 
+export function normalizeCodeSegment(input: string, maxLen = 30): string {
+  return (input || '')
+    .trim()
+    .toUpperCase()
+    .replace(/\s+/g, '-')
+    .replace(/[^A-Z0-9_-]/g, '')
+    .replace(/-+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, maxLen);
+}
+
+export function inferProjectCode(
+  projectName: string,
+  usedCodes: Set<string>
+): string {
+  const raw = (projectName || '').trim();
+  let base = '';
+
+  const hgMatch = raw.match(/hoàng\s*gia[-_\s]+([a-z0-9]{1,8})/i);
+  const hyphenCodeMatch = raw.match(/\b([A-Z]{2,5}-\d{1,5})\b/);
+  const shipTypeNumMatch = raw.match(/tàu\s+([a-zà-ỹ]+)\s+(\d{2,5})/i);
+
+  if (hgMatch) {
+    base = `HG-${hgMatch[1].toUpperCase()}`;
+  } else if (hyphenCodeMatch) {
+    base = hyphenCodeMatch[1].toUpperCase();
+  } else if (shipTypeNumMatch) {
+    const typeWord = shipTypeNumMatch[1]
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[đĐ]/g, 'D')
+      .toUpperCase();
+    base = `T${typeWord[0] || 'T'}-${shipTypeNumMatch[2]}`;
+  } else {
+    const asciiWords = raw
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[đĐ]/g, 'D')
+      .replace(/[^A-Za-z0-9\s-]/g, ' ')
+      .trim()
+      .split(/\s+/)
+      .filter(
+        (w) =>
+          w.length > 0 &&
+          !['THIET', 'KE', 'DU', 'AN', 'CONG', 'TRINH', 'VA'].includes(
+            w.toUpperCase()
+          )
+      );
+
+    if (asciiWords.length >= 2) {
+      const letters = asciiWords
+        .slice(0, 3)
+        .map((w) => w[0].toUpperCase())
+        .join('');
+      const numWord = asciiWords.find((w) => /\d/.test(w));
+      base = numWord ? `${letters}-${numWord.toUpperCase()}` : letters;
+    }
+  }
+
+  base = normalizeCodeSegment(base, 24);
+  if (!base || base.length < 2) {
+    let seq = 1;
+    while (seq < 999) {
+      const candidate = `DA-${String(seq).padStart(2, '0')}`;
+      if (!usedCodes.has(candidate)) {
+        usedCodes.add(candidate);
+        return candidate;
+      }
+      seq += 1;
+    }
+    base = 'DA';
+  }
+
+  if (!usedCodes.has(base)) {
+    usedCodes.add(base);
+    return base;
+  }
+
+  let suffix = 2;
+  while (suffix < 999) {
+    const candidate = `${base.slice(0, 24)}-${suffix}`;
+    if (!usedCodes.has(candidate)) {
+      usedCodes.add(candidate);
+      return candidate;
+    }
+    suffix += 1;
+  }
+  const fallback = `${base.slice(0, 20)}-${Date.now().toString(36).slice(-4).toUpperCase()}`;
+  usedCodes.add(fallback);
+  return fallback;
+}
+
+export function isTaskCodeMatchingProject(
+  taskCode: string | undefined,
+  projectCode: string | undefined
+): boolean {
+  const cleanTask = (taskCode || '').trim().toUpperCase();
+  const cleanProj = normalizeCodeSegment(projectCode || '', 30);
+  if (!cleanTask) return false;
+  if (!cleanProj) return true;
+  return cleanTask.startsWith(`${cleanProj}-`);
+}
+
 export function inferTaskCodePrefix(title: string): string {
   const lower = title.toLowerCase();
   if (
@@ -196,9 +299,11 @@ export function inferTaskCodePrefix(title: string): string {
 
 export function inferLogicalTaskCode(
   title: string,
-  usedCodes: Set<string>
+  usedCodes: Set<string>,
+  projectCode?: string
 ): string {
-  const prefix = inferTaskCodePrefix(title);
+  const cleanProjCode = normalizeCodeSegment(projectCode || '', 30);
+  const prefix = cleanProjCode || inferTaskCodePrefix(title);
   let seq = 1;
   while (seq < 9999) {
     const candidate = `${prefix}-${String(seq).padStart(2, '0')}`;
@@ -278,6 +383,7 @@ export function validateWorkspaceImport(raw: unknown): {
       })),
       projects: candidate.projects.map((p) => ({
         ...p,
+        code: typeof p.code === 'string' ? normalizeCodeSegment(p.code, 30) : '',
         description: p.description || '',
         managerId: p.managerId || '',
       })),

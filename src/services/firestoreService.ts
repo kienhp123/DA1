@@ -30,7 +30,13 @@ import {
   handleFirestoreError,
   OperationType,
 } from '../firebase';
-import { generateId, inferLogicalTaskCode } from '../utils/formatters';
+import {
+  generateId,
+  inferLogicalTaskCode,
+  inferProjectCode,
+  isTaskCodeMatchingProject,
+  normalizeCodeSegment,
+} from '../utils/formatters';
 
 function trimStr(val: string, maxLen: number): string {
   return (val || '').trim().slice(0, maxLen);
@@ -233,6 +239,7 @@ export function subscribeProjects(
         const data = d.data();
         return {
           id: d.id,
+          code: data.code ? String(data.code) : undefined,
           name: String(data.name || ''),
           description: String(data.description || ''),
           startDate: String(data.startDate || ''),
@@ -368,8 +375,22 @@ export async function writeWorkspaceToFirestore(
       });
     });
 
+    const usedProjectCodes = new Set<string>();
     data.projects.forEach((p) => {
+      if (p.code) {
+        const clean = normalizeCodeSegment(p.code, 30);
+        if (clean) usedProjectCodes.add(clean);
+      }
+    });
+
+    const projectCodeById = new Map<string, string>();
+    data.projects.forEach((p) => {
+      const cleanProjCode = p.code
+        ? normalizeCodeSegment(p.code, 30)
+        : inferProjectCode(p.name, usedProjectCodes);
+      projectCodeById.set(p.id, cleanProjCode);
       batch1.set(doc(db, 'projects', p.id), {
+        ...(cleanProjCode ? { code: cleanProjCode } : {}),
         name: trimStr(p.name, 200),
         description: trimStr(p.description, 1500),
         startDate: trimStr(p.startDate, 20),
@@ -387,15 +408,19 @@ export async function writeWorkspaceToFirestore(
     const projectIds = new Set(data.projects.map((p) => p.id));
     const usedCodes = new Set<string>();
     data.tasks.forEach((t) => {
-      if (t.taskCode) usedCodes.add(t.taskCode.trim().toUpperCase());
+      const projCode = projectCodeById.get(t.projectId);
+      if (isTaskCodeMatchingProject(t.taskCode, projCode)) {
+        usedCodes.add((t.taskCode || '').trim().toUpperCase());
+      }
     });
     const batch2 = writeBatch(db);
     data.tasks
       .filter((t) => projectIds.has(t.projectId))
       .forEach((t) => {
-        const cleanCode = t.taskCode
-          ? trimStr(t.taskCode, 40).toUpperCase()
-          : inferLogicalTaskCode(t.title, usedCodes);
+        const projCode = projectCodeById.get(t.projectId);
+        const cleanCode = isTaskCodeMatchingProject(t.taskCode, projCode)
+          ? trimStr(t.taskCode || '', 40).toUpperCase()
+          : inferLogicalTaskCode(t.title, usedCodes, projCode);
         batch2.set(doc(db, 'tasks', t.id), {
           taskCode: cleanCode,
           title: trimStr(t.title, 240),
@@ -506,8 +531,10 @@ export async function createProjectDoc(
   const id = generateId('proj');
   const path = `projects/${id}`;
   const cleanActorName = trimStr(createdByName || '', 120);
+  const cleanCode = normalizeCodeSegment(payload.code || '', 30);
   try {
     await setDoc(doc(db, 'projects', id), {
+      ...(cleanCode ? { code: cleanCode } : {}),
       name: trimStr(payload.name, 200),
       description: trimStr(payload.description, 1500),
       startDate: trimStr(payload.startDate, 20),
@@ -529,8 +556,10 @@ export async function updateProjectDoc(
   payload: Omit<Project, 'id'>
 ): Promise<void> {
   const path = `projects/${projectId}`;
+  const cleanCode = normalizeCodeSegment(payload.code || '', 30);
   try {
     await updateDoc(doc(db, 'projects', projectId), {
+      code: cleanCode,
       name: trimStr(payload.name, 200),
       description: trimStr(payload.description, 1500),
       startDate: trimStr(payload.startDate, 20),
@@ -657,6 +686,7 @@ export function subscribeTaskCatalog(
         const data = d.data();
         return {
           id: d.id,
+          projectId: String(data.projectId || ''),
           code: String(data.code || ''),
           title: String(data.title || ''),
           notes: String(data.notes || ''),
@@ -687,6 +717,7 @@ export async function createTaskTemplateDoc(
   const path = `taskCatalog/${id}`;
   try {
     await setDoc(doc(db, 'taskCatalog', id), {
+      projectId: trimStr(payload.projectId, 128),
       code: trimStr(payload.code, 40).toUpperCase(),
       title: trimStr(payload.title, 240),
       notes: trimStr(payload.notes, 2000),
@@ -707,6 +738,7 @@ export async function updateTaskTemplateDoc(
   const path = `taskCatalog/${templateId}`;
   try {
     await updateDoc(doc(db, 'taskCatalog', templateId), {
+      projectId: trimStr(payload.projectId, 128),
       code: trimStr(payload.code, 40).toUpperCase(),
       title: trimStr(payload.title, 240),
       notes: trimStr(payload.notes, 2000),
@@ -728,70 +760,98 @@ export async function deleteTaskTemplateDoc(templateId: string): Promise<void> {
 
 export async function syncCatalogAndTaskCodes(
   uid: string,
+  currentProjects: Project[],
   currentTasks: Task[]
-): Promise<{ updatedTasks: number; seededCatalog: number }> {
+): Promise<{
+  updatedProjects: number;
+  updatedTasks: number;
+  updatedCatalog: number;
+}> {
   try {
-    const catalogSnap = await getDocs(collection(db, 'taskCatalog'));
-    const existingCatalog = catalogSnap.docs.map((d) => ({
-      id: d.id,
-      code: String(d.data().code || '').toUpperCase(),
-      title: String(d.data().title || ''),
-    }));
-
-    const usedCodes = new Set<string>();
-    existingCatalog.forEach((c) => {
-      if (c.code) usedCodes.add(c.code);
-    });
-    currentTasks.forEach((t) => {
-      if (t.taskCode) usedCodes.add(t.taskCode.trim().toUpperCase());
-    });
-
-    const catalogByTitle = new Map<string, string>();
-    existingCatalog.forEach((c) => {
-      catalogByTitle.set(c.title.trim().toLowerCase(), c.code);
-    });
-
     const batch = writeBatch(db);
+    let updatedProjects = 0;
     let updatedTasks = 0;
-    let seededCatalog = 0;
+    let updatedCatalog = 0;
 
-    // 1. Assign logical IDs to existing tasks missing taskCode
-    const resolvedTaskCodes = new Map<string, string>();
-    currentTasks.forEach((t) => {
-      const currentCode = (t.taskCode || '').trim().toUpperCase();
-      if (currentCode) {
-        resolvedTaskCodes.set(t.id, currentCode);
+    // 1. Ensure every project has a clean, unique project code
+    const usedProjectCodes = new Set<string>();
+    currentProjects.forEach((p) => {
+      const clean = normalizeCodeSegment(p.code || '', 30);
+      if (clean) usedProjectCodes.add(clean);
+    });
+
+    const projectCodeById = new Map<string, string>();
+    currentProjects.forEach((p) => {
+      const existingCode = normalizeCodeSegment(p.code || '', 30);
+      if (existingCode) {
+        projectCodeById.set(p.id, existingCode);
         return;
       }
-      const matchedCatalogCode = catalogByTitle.get(t.title.trim().toLowerCase());
-      const nextCode =
-        matchedCatalogCode || inferLogicalTaskCode(t.title, usedCodes);
-      resolvedTaskCodes.set(t.id, nextCode);
-      batch.update(doc(db, 'tasks', t.id), {
-        taskCode: nextCode,
+      const nextProjCode = inferProjectCode(p.name, usedProjectCodes);
+      projectCodeById.set(p.id, nextProjCode);
+      batch.update(doc(db, 'projects', p.id), {
+        code: nextProjCode,
         updatedAt: serverTimestamp(),
       });
-      updatedTasks += 1;
+      updatedProjects += 1;
     });
 
-    // 2. If catalog is empty, populate it from current tasks (or sample catalog)
+    // 2. Ensure every task has a taskCode prefixed by its project's code
+    const usedTaskCodes = new Set<string>();
+    currentTasks.forEach((t) => {
+      const projCode = projectCodeById.get(t.projectId);
+      if (isTaskCodeMatchingProject(t.taskCode, projCode)) {
+        usedTaskCodes.add((t.taskCode || '').trim().toUpperCase());
+      }
+    });
+
+    const resolvedTaskCodeById = new Map<string, string>();
+    const taskInfoByTitle = new Map<string, { projectId: string; code: string }>();
+
+    currentTasks.forEach((t) => {
+      const projCode = projectCodeById.get(t.projectId);
+      const currentCode = (t.taskCode || '').trim().toUpperCase();
+      let finalCode = currentCode;
+
+      if (!isTaskCodeMatchingProject(currentCode, projCode)) {
+        finalCode = inferLogicalTaskCode(t.title, usedTaskCodes, projCode);
+        batch.update(doc(db, 'tasks', t.id), {
+          taskCode: finalCode,
+          updatedAt: serverTimestamp(),
+        });
+        updatedTasks += 1;
+      }
+
+      resolvedTaskCodeById.set(t.id, finalCode);
+      taskInfoByTitle.set(t.title.trim().toLowerCase(), {
+        projectId: t.projectId,
+        code: finalCode,
+      });
+    });
+
+    // 3. Ensure taskCatalog entries are partitioned by projectId and use project-prefixed codes
+    const catalogSnap = await getDocs(collection(db, 'taskCatalog'));
     if (catalogSnap.empty) {
       const entries =
         currentTasks.length > 0
           ? currentTasks.map((t) => ({
-              code: resolvedTaskCodes.get(t.id) || 'TK-CV-01',
+              projectId: t.projectId,
+              code: resolvedTaskCodeById.get(t.id) || '',
               title: t.title,
               notes: t.notes || '',
             }))
           : SAMPLE_TASK_CATALOG;
 
-      const seenCatalogCodes = new Set<string>();
+      const seenCatalogKeys = new Set<string>();
       entries.forEach((entry, idx) => {
         const cleanCode = trimStr(entry.code, 40).toUpperCase();
-        if (!cleanCode || seenCatalogCodes.has(cleanCode)) return;
-        seenCatalogCodes.add(cleanCode);
+        const targetProjectId = entry.projectId || currentProjects[0]?.id || '';
+        const dedupKey = `${targetProjectId}::${cleanCode}`;
+        if (!cleanCode || !targetProjectId || seenCatalogKeys.has(dedupKey)) return;
+        seenCatalogKeys.add(dedupKey);
         const tplId = `tpl-${cleanCode.toLowerCase().replace(/[^a-z0-9_-]/g, '-')}-${idx + 1}`;
         batch.set(doc(db, 'taskCatalog', tplId), {
+          projectId: trimStr(targetProjectId, 128),
           code: cleanCode,
           title: trimStr(entry.title, 240),
           notes: trimStr(entry.notes, 2000),
@@ -799,15 +859,69 @@ export async function syncCatalogAndTaskCodes(
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
-        seededCatalog += 1;
+        updatedCatalog += 1;
+      });
+    } else {
+      const usedCatalogCodes = new Set<string>();
+      catalogSnap.docs.forEach((d) => {
+        const data = d.data();
+        const pid = String(data.projectId || '');
+        const code = String(data.code || '').trim().toUpperCase();
+        const projCode = projectCodeById.get(pid);
+        if (pid && projectCodeById.has(pid) && isTaskCodeMatchingProject(code, projCode)) {
+          usedCatalogCodes.add(code);
+        }
+      });
+
+      catalogSnap.docs.forEach((d) => {
+        const data = d.data();
+        const existingPid = String(data.projectId || '');
+        const existingCode = String(data.code || '').trim().toUpperCase();
+        const tplTitle = String(data.title || '').trim();
+        const matchedTask = taskInfoByTitle.get(tplTitle.toLowerCase());
+
+        const targetProjectId =
+          existingPid && projectCodeById.has(existingPid)
+            ? existingPid
+            : matchedTask?.projectId || currentProjects[0]?.id || '';
+
+        if (!targetProjectId) return;
+
+        const targetProjCode = projectCodeById.get(targetProjectId) || '';
+        if (
+          existingPid === targetProjectId &&
+          isTaskCodeMatchingProject(existingCode, targetProjCode)
+        ) {
+          return;
+        }
+
+        let nextCode = '';
+        if (
+          matchedTask &&
+          matchedTask.projectId === targetProjectId &&
+          isTaskCodeMatchingProject(matchedTask.code, targetProjCode) &&
+          !usedCatalogCodes.has(matchedTask.code)
+        ) {
+          nextCode = matchedTask.code;
+          usedCatalogCodes.add(nextCode);
+        } else {
+          nextCode = inferLogicalTaskCode(tplTitle, usedCatalogCodes, targetProjCode);
+        }
+
+        batch.update(doc(db, 'taskCatalog', d.id), {
+          projectId: targetProjectId,
+          code: nextCode,
+          updatedAt: serverTimestamp(),
+        });
+        updatedCatalog += 1;
       });
     }
 
-    if (updatedTasks > 0 || seededCatalog > 0) {
+    if (updatedProjects > 0 || updatedTasks > 0 || updatedCatalog > 0) {
       await batch.commit();
     }
 
-    return { updatedTasks, seededCatalog };
+    return { updatedProjects, updatedTasks, updatedCatalog };
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, 'taskCatalog');
   }

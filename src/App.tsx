@@ -55,6 +55,7 @@ import {
 import {
   getCurrentMonthISO,
   getTodayISO,
+  isTaskCodeMatchingProject,
   MEMBER_COLORS,
   validateWorkspaceImport,
 } from './utils/formatters';
@@ -177,6 +178,7 @@ export default function App() {
   const [templateModalState, setTemplateModalState] = useState<{
     open: boolean;
     template: TaskTemplate | null;
+    defaultProjectId?: string;
   }>({ open: false, template: null });
 
   const [projectModalState, setProjectModalState] = useState<{
@@ -283,10 +285,20 @@ export default function App() {
     let cancelled = false;
     setLoadingWorkspace(true);
 
-    const readyFlags = { members: false, projects: false, tasks: false };
+    const readyFlags = {
+      members: false,
+      projects: false,
+      tasks: false,
+      catalog: false,
+    };
     const markLoaded = (key: keyof typeof readyFlags) => {
       readyFlags[key] = true;
-      if (readyFlags.members && readyFlags.projects && readyFlags.tasks) {
+      if (
+        readyFlags.members &&
+        readyFlags.projects &&
+        readyFlags.tasks &&
+        readyFlags.catalog
+      ) {
         if (!cancelled) setLoadingWorkspace(false);
       }
     };
@@ -356,6 +368,7 @@ export default function App() {
       (list) => {
         if (!cancelled) {
           setTaskCatalog(list);
+          markLoaded('catalog');
         }
       },
       (err) => !cancelled && setFatalError(err)
@@ -385,7 +398,7 @@ export default function App() {
     };
   }, [authStatus, currentUser, showToast]);
 
-  // Automatically backfill logical task IDs & initial catalog for Admins once tasks finish loading
+  // Automatically normalize project codes and project-prefixed task IDs for Admins once workspace loads
   useEffect(() => {
     if (
       authStatus !== 'ready' ||
@@ -397,21 +410,39 @@ export default function App() {
       return;
     }
 
-    const missingCount = tasks.filter((t) => !t.taskCode?.trim()).length;
-    if (missingCount === 0 && taskCatalog.length > 0) {
+    const projCodeMap = new Map<string, string>();
+    projects.forEach((p) => {
+      if (p.code?.trim()) projCodeMap.set(p.id, p.code.trim().toUpperCase());
+    });
+
+    const missingProjCodes = projects.filter((p) => !p.code?.trim()).length;
+    const mismatchTasks = tasks.filter(
+      (t) => !isTaskCodeMatchingProject(t.taskCode, projCodeMap.get(t.projectId))
+    ).length;
+    const mismatchCatalog = taskCatalog.filter(
+      (c) =>
+        !c.projectId ||
+        !projCodeMap.has(c.projectId) ||
+        !isTaskCodeMatchingProject(c.code, projCodeMap.get(c.projectId))
+    ).length;
+
+    if (
+      missingProjCodes === 0 &&
+      mismatchTasks === 0 &&
+      mismatchCatalog === 0 &&
+      taskCatalog.length > 0
+    ) {
       catalogSyncedRef.current = true;
       return;
     }
 
     catalogSyncedRef.current = true;
-    syncCatalogAndTaskCodes(currentUser.id, tasks)
-      .then(({ updatedTasks, seededCatalog }) => {
-        if (updatedTasks > 0) {
+    syncCatalogAndTaskCodes(currentUser.id, projects, tasks)
+      .then(({ updatedProjects, updatedTasks, updatedCatalog }) => {
+        if (updatedProjects > 0 || updatedTasks > 0 || updatedCatalog > 0) {
           showToast(
-            `Đã tự động xếp mã ID hợp lý cho ${updatedTasks} công việc hiện có.`
+            `Đã đồng bộ mã theo dự án (${updatedProjects} dự án, ${updatedTasks} công việc, ${updatedCatalog} danh mục).`
           );
-        } else if (seededCatalog > 0) {
-          showToast(`Đã khởi tạo ${seededCatalog} mã công việc trong danh mục.`);
         }
       })
       .catch((err) => {
@@ -419,7 +450,7 @@ export default function App() {
         showToast(
           extractErrorMessage(
             err,
-            'Không thể tự động xếp mã công việc.'
+            'Không thể tự động chuẩn hóa mã công việc theo dự án.'
           ),
           'error'
         );
@@ -428,8 +459,9 @@ export default function App() {
     authStatus,
     currentUser,
     loadingWorkspace,
+    projects,
     tasks,
-    taskCatalog.length,
+    taskCatalog,
     showToast,
   ]);
 
@@ -757,20 +789,18 @@ export default function App() {
   const handleBackfillTaskCodes = async () => {
     if (!isAdmin) return;
     try {
-      const { updatedTasks, seededCatalog } = await syncCatalogAndTaskCodes(
-        currentUser.id,
-        tasks
-      );
-      if (updatedTasks > 0 || seededCatalog > 0) {
+      const { updatedProjects, updatedTasks, updatedCatalog } =
+        await syncCatalogAndTaskCodes(currentUser.id, projects, tasks);
+      if (updatedProjects > 0 || updatedTasks > 0 || updatedCatalog > 0) {
         showToast(
-          `Đã xếp mã ID cho ${updatedTasks} công việc và đồng bộ ${seededCatalog} mục danh mục.`
+          `Đã chuẩn hóa theo dự án: ${updatedProjects} dự án, ${updatedTasks} công việc, ${updatedCatalog} danh mục.`
         );
       } else {
-        showToast('Tất cả công việc hiện tại đều đã có mã ID.');
+        showToast('Toàn bộ dự án và công việc đều đã chuẩn mã theo dự án.');
       }
     } catch (err) {
       showToast(
-        extractErrorMessage(err, 'Không thể xếp mã cho công việc hiện tại.'),
+        extractErrorMessage(err, 'Không thể chuẩn hóa mã theo dự án.'),
         'error'
       );
     }
@@ -780,6 +810,7 @@ export default function App() {
     setTaskModalState({
       open: true,
       task: null,
+      defaultProjectId: template.projectId || undefined,
       defaultTaskCode: template.code,
       defaultTitle: template.title,
       defaultNotes: template.notes,
@@ -1299,12 +1330,39 @@ export default function App() {
 
             {activeSection === 'catalog' && isAdmin && (
               <TaskCatalogView
+                projects={projects}
                 templates={taskCatalog}
-                tasksMissingCodeCount={
-                  tasks.filter((t) => !t.taskCode?.trim()).length
-                }
-                onCreateTemplate={() =>
-                  setTemplateModalState({ open: true, template: null })
+                needsSyncCount={(() => {
+                  const pMap = new Map<string, string>();
+                  projects.forEach((p) => {
+                    if (p.code?.trim()) pMap.set(p.id, p.code.trim().toUpperCase());
+                  });
+                  return (
+                    projects.filter((p) => !p.code?.trim()).length +
+                    tasks.filter(
+                      (t) =>
+                        !isTaskCodeMatchingProject(
+                          t.taskCode,
+                          pMap.get(t.projectId)
+                        )
+                    ).length +
+                    taskCatalog.filter(
+                      (c) =>
+                        !c.projectId ||
+                        !pMap.has(c.projectId) ||
+                        !isTaskCodeMatchingProject(
+                          c.code,
+                          pMap.get(c.projectId)
+                        )
+                    ).length
+                  );
+                })()}
+                onCreateTemplate={(defaultProjectId) =>
+                  setTemplateModalState({
+                    open: true,
+                    template: null,
+                    defaultProjectId,
+                  })
                 }
                 onEditTemplate={(template) =>
                   setTemplateModalState({ open: true, template })
@@ -1336,6 +1394,7 @@ export default function App() {
         task={taskModalState.task}
         projects={projects}
         members={members}
+        tasks={tasks}
         taskTemplates={taskCatalog}
         defaultProjectId={taskModalState.defaultProjectId}
         defaultStatus={taskModalState.defaultStatus}
@@ -1356,7 +1415,9 @@ export default function App() {
       <TaskTemplateModal
         open={templateModalState.open}
         template={templateModalState.template}
-        existingCodes={taskCatalog.map((t) => t.code)}
+        projects={projects}
+        existingTemplates={taskCatalog}
+        defaultProjectId={templateModalState.defaultProjectId}
         onClose={() => setTemplateModalState({ open: false, template: null })}
         onSave={handleSaveTaskTemplate}
       />
@@ -1365,6 +1426,7 @@ export default function App() {
         open={projectModalState.open}
         project={projectModalState.project}
         members={members}
+        existingProjects={projects}
         onClose={() => setProjectModalState({ open: false, project: null })}
         onSave={handleSaveProject}
       />

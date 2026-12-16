@@ -21,7 +21,10 @@ import {
 import {
   getTodayISO,
   inferLogicalTaskCode,
+  inferProjectCode,
+  isTaskCodeMatchingProject,
   MEMBER_COLORS,
+  normalizeCodeSegment,
   PRIORITIES,
   TASK_STATUSES,
 } from '../utils/formatters';
@@ -35,6 +38,7 @@ interface TaskModalProps {
   task: Task | null;
   projects: Project[];
   members: Member[];
+  tasks?: Task[];
   taskTemplates?: TaskTemplate[];
   defaultProjectId?: string;
   defaultStatus?: TaskStatus;
@@ -54,6 +58,7 @@ export const TaskModal: React.FC<TaskModalProps> = ({
   task,
   projects,
   members,
+  tasks = [],
   taskTemplates = [],
   defaultProjectId,
   defaultStatus,
@@ -81,6 +86,17 @@ export const TaskModal: React.FC<TaskModalProps> = ({
   const [pickerSearch, setPickerSearch] = useState('');
   const titleInputRef = useRef<HTMLInputElement>(null);
 
+  const suggestCodeForProject = (targetProjId: string, currentTitle = '') => {
+    const proj = projects.find((p) => p.id === targetProjId);
+    const used = new Set<string>();
+    tasks
+      .filter((t) => t.projectId === targetProjId && (!task || t.id !== task.id))
+      .forEach((t) => {
+        if (t.taskCode) used.add(t.taskCode.trim().toUpperCase());
+      });
+    return inferLogicalTaskCode(currentTitle, used, proj?.code);
+  };
+
   useEffect(() => {
     if (!open) return;
     setError('');
@@ -100,9 +116,20 @@ export const TaskModal: React.FC<TaskModalProps> = ({
         typeof window !== 'undefined' && window.innerWidth < 640;
       setIsEditing(!readOnly && !isMobile);
     } else {
-      setTaskCode(defaultTaskCode || '');
+      const initialProjId = defaultProjectId || projects[0]?.id || '';
+      const proj = projects.find((p) => p.id === initialProjId);
+      const used = new Set<string>();
+      tasks
+        .filter((t) => t.projectId === initialProjId)
+        .forEach((t) => {
+          if (t.taskCode) used.add(t.taskCode.trim().toUpperCase());
+        });
+      setProjectId(initialProjId);
+      setTaskCode(
+        defaultTaskCode ||
+          (proj?.code ? inferLogicalTaskCode(defaultTitle || '', used, proj.code) : '')
+      );
       setTitle(defaultTitle || '');
-      setProjectId(defaultProjectId || projects[0]?.id || '');
       setAssigneeId(members[0]?.id || '');
       setPriority('Trung bình');
       setStatus(defaultStatus || 'Cần làm');
@@ -120,19 +147,30 @@ export const TaskModal: React.FC<TaskModalProps> = ({
     defaultNotes,
     projects,
     members,
+    tasks,
     readOnly,
   ]);
 
+  const selectedProject = useMemo(
+    () => projects.find((p) => p.id === projectId),
+    [projects, projectId]
+  );
+
+  const projectTemplates = useMemo(
+    () => taskTemplates.filter((tpl) => tpl.projectId === projectId),
+    [taskTemplates, projectId]
+  );
+
   const filteredTemplates = useMemo(() => {
     const q = pickerSearch.trim().toLowerCase();
-    if (!q) return taskTemplates;
-    return taskTemplates.filter(
+    if (!q) return projectTemplates;
+    return projectTemplates.filter(
       (tpl) =>
         tpl.code.toLowerCase().includes(q) ||
         tpl.title.toLowerCase().includes(q) ||
         tpl.notes.toLowerCase().includes(q)
     );
-  }, [taskTemplates, pickerSearch]);
+  }, [projectTemplates, pickerSearch]);
 
   if (!open) return null;
 
@@ -165,7 +203,23 @@ export const TaskModal: React.FC<TaskModalProps> = ({
     onClose();
   };
 
+  const handleProjectChange = (nextProjectId: string) => {
+    const prevProj = projects.find((p) => p.id === projectId);
+    setProjectId(nextProjectId);
+    setPickerOpen(false);
+    setPickerSearch('');
+    if (
+      !task &&
+      (!taskCode.trim() || isTaskCodeMatchingProject(taskCode, prevProj?.code))
+    ) {
+      setTaskCode(suggestCodeForProject(nextProjectId, title));
+    }
+  };
+
   const handleSelectTemplate = (tpl: TaskTemplate) => {
+    if (tpl.projectId) {
+      setProjectId(tpl.projectId);
+    }
     setTaskCode(tpl.code);
     setTitle(tpl.title);
     setNotes(tpl.notes);
@@ -271,131 +325,7 @@ export const TaskModal: React.FC<TaskModalProps> = ({
               </div>
             )}
 
-            {/* Catalog Picker (Shown when editing/assigning tasks) */}
-            {!fieldsDisabled && taskTemplates.length > 0 && (
-              <div className="rounded-lg border border-blue-200 bg-blue-50/50 p-3 space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-900">
-                    <BookOpen className="h-3.5 w-3.5 text-blue-600" />
-                    <span>Chọn từ danh mục công việc (Mã ID &amp; Chi tiết)</span>
-                  </span>
-                  {isAdmin && onOpenCatalog && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onClose();
-                        onOpenCatalog();
-                      }}
-                      className="text-[11px] font-medium text-blue-700 hover:underline whitespace-nowrap"
-                    >
-                      Quản lý danh mục
-                    </button>
-                  )}
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => setPickerOpen((v) => !v)}
-                  className="flex h-9 w-full items-center justify-between gap-2 rounded-lg border border-blue-200 bg-white px-3 text-left text-xs font-medium text-slate-700 hover:border-blue-400 transition-colors"
-                >
-                  <span className="truncate">
-                    {taskCode && title
-                      ? `[${taskCode}] ${title}`
-                      : `Chọn trong ${taskTemplates.length} mã công việc có sẵn...`}
-                  </span>
-                  <ChevronDown
-                    className={`h-4 w-4 shrink-0 text-slate-400 transition-transform ${
-                      pickerOpen ? 'rotate-180' : ''
-                    }`}
-                  />
-                </button>
-
-                {pickerOpen && (
-                  <div className="rounded-lg border border-slate-200 bg-white shadow-sm overflow-hidden">
-                    <div className="relative border-b border-slate-100 p-2">
-                      <Search className="pointer-events-none absolute left-4 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
-                      <input
-                        type="text"
-                        value={pickerSearch}
-                        onChange={(e) => setPickerSearch(e.target.value)}
-                        placeholder="Tìm theo mã ID hoặc nội dung chi tiết..."
-                        className="h-8 w-full rounded-md border border-slate-200 bg-slate-50 pl-8 pr-2.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:bg-white focus:outline-none"
-                      />
-                    </div>
-                    <div className="max-h-52 overflow-y-auto divide-y divide-slate-100">
-                      {filteredTemplates.length === 0 ? (
-                        <div className="px-3 py-4 text-center text-xs text-slate-400">
-                          Không tìm thấy công việc phù hợp.
-                        </div>
-                      ) : (
-                        filteredTemplates.map((tpl) => {
-                          const isSelected =
-                            taskCode.trim().toUpperCase() === tpl.code.toUpperCase() &&
-                            title.trim() === tpl.title.trim();
-                          return (
-                            <button
-                              key={tpl.id}
-                              type="button"
-                              onClick={() => handleSelectTemplate(tpl)}
-                              className={`flex w-full items-start gap-2.5 px-3 py-2 text-left transition-colors hover:bg-blue-50/70 ${
-                                isSelected ? 'bg-blue-50' : ''
-                              }`}
-                            >
-                              <span className="mt-0.5 shrink-0 rounded border border-blue-200 bg-blue-50 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-blue-700">
-                                {tpl.code}
-                              </span>
-                              <div className="min-w-0 flex-1">
-                                <div className="text-xs font-medium text-slate-900 leading-snug">
-                                  {tpl.title}
-                                </div>
-                                {tpl.notes && (
-                                  <div className="mt-0.5 truncate text-[11px] text-slate-500">
-                                    {tpl.notes}
-                                  </div>
-                                )}
-                              </div>
-                            </button>
-                          );
-                        })
-                      )}
-                    </div>
-                  </div>
-                )}
-              </div>
-            )}
-
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
-              <div className="sm:col-span-4">
-                <label className="block text-xs font-medium text-slate-700 mb-1.5">
-                  Mã công việc (ID)
-                </label>
-                <input
-                  type="text"
-                  value={taskCode}
-                  disabled={fieldsDisabled}
-                  onChange={(e) => setTaskCode(e.target.value.toUpperCase())}
-                  placeholder="VD: TK-DH-01"
-                  maxLength={40}
-                  className="h-10 w-full rounded-lg border border-slate-200 px-3 font-mono text-sm font-semibold uppercase text-slate-900 placeholder:font-sans placeholder:font-normal placeholder:normal-case placeholder:text-slate-400 disabled:bg-slate-50 disabled:text-slate-900 focus:border-blue-600 focus:outline-none"
-                />
-              </div>
-
-              <div className="sm:col-span-8">
-                <label className="block text-xs font-medium text-slate-700 mb-1.5">
-                  Nội dung chi tiết công việc <span className="text-rose-600">*</span>
-                </label>
-                <input
-                  ref={titleInputRef}
-                  type="text"
-                  value={title}
-                  disabled={fieldsDisabled}
-                  onChange={(e) => setTitle(e.target.value)}
-                  placeholder="Ví dụ: Lập bản vẽ kết cấu sườn chính tàu khách"
-                  className="h-10 w-full rounded-lg border border-slate-200 px-3 text-sm text-slate-900 placeholder:text-slate-400 disabled:bg-slate-50 disabled:text-slate-900 focus:border-blue-600 focus:outline-none"
-                />
-              </div>
-            </div>
-
+            {/* Project + Assignee Row (Project drives catalog & task code prefix) */}
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1.5">
@@ -404,7 +334,7 @@ export const TaskModal: React.FC<TaskModalProps> = ({
                 <select
                   value={projectId}
                   disabled={fieldsDisabled}
-                  onChange={(e) => setProjectId(e.target.value)}
+                  onChange={(e) => handleProjectChange(e.target.value)}
                   className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 disabled:bg-slate-50 disabled:text-slate-900 focus:border-blue-600 focus:outline-none"
                 >
                   {projects.length === 0 && (
@@ -412,6 +342,7 @@ export const TaskModal: React.FC<TaskModalProps> = ({
                   )}
                   {projects.map((p) => (
                     <option key={p.id} value={p.id}>
+                      {p.code ? `[${p.code}] ` : ''}
                       {p.name}
                     </option>
                   ))}
@@ -435,6 +366,162 @@ export const TaskModal: React.FC<TaskModalProps> = ({
                     </option>
                   ))}
                 </select>
+              </div>
+            </div>
+
+            {/* Per-Project Catalog Picker */}
+            {!fieldsDisabled && (
+              <div className="rounded-lg border border-blue-200 bg-blue-50/50 p-3 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-900">
+                    <BookOpen className="h-3.5 w-3.5 text-blue-600 shrink-0" />
+                    <span>
+                      Chọn việc theo dự án{' '}
+                      {selectedProject?.code ? `(${selectedProject.code})` : ''}
+                    </span>
+                  </span>
+                  {isAdmin && onOpenCatalog && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onOpenCatalog();
+                      }}
+                      className="text-[11px] font-medium text-blue-700 hover:underline whitespace-nowrap"
+                    >
+                      Quản lý danh mục dự án
+                    </button>
+                  )}
+                </div>
+
+                {projectTemplates.length === 0 ? (
+                  <p className="text-[11px] text-slate-600">
+                    Dự án này chưa có đầu việc mẫu trong danh mục. Bạn có thể tự nhập bên dưới hoặc thêm trong Danh mục mã việc.
+                  </p>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setPickerOpen((v) => !v)}
+                      className="flex h-9 w-full items-center justify-between gap-2 rounded-lg border border-blue-200 bg-white px-3 text-left text-xs font-medium text-slate-700 hover:border-blue-400 transition-colors"
+                    >
+                      <span className="truncate">
+                        {taskCode && title
+                          ? `[${taskCode}] ${title}`
+                          : `Chọn trong ${projectTemplates.length} mã công việc của dự án...`}
+                      </span>
+                      <ChevronDown
+                        className={`h-4 w-4 shrink-0 text-slate-400 transition-transform ${
+                          pickerOpen ? 'rotate-180' : ''
+                        }`}
+                      />
+                    </button>
+
+                    {pickerOpen && (
+                      <div className="rounded-lg border border-slate-200 bg-white shadow-sm overflow-hidden">
+                        <div className="relative border-b border-slate-100 p-2">
+                          <Search className="pointer-events-none absolute left-4 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                          <input
+                            type="text"
+                            value={pickerSearch}
+                            onChange={(e) => setPickerSearch(e.target.value)}
+                            placeholder="Tìm theo mã ID hoặc nội dung chi tiết..."
+                            className="h-8 w-full rounded-md border border-slate-200 bg-slate-50 pl-8 pr-2.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:bg-white focus:outline-none"
+                          />
+                        </div>
+                        <div className="max-h-52 overflow-y-auto divide-y divide-slate-100">
+                          {filteredTemplates.length === 0 ? (
+                            <div className="px-3 py-4 text-center text-xs text-slate-400">
+                              Không tìm thấy công việc phù hợp.
+                            </div>
+                          ) : (
+                            filteredTemplates.map((tpl) => {
+                              const isSelected =
+                                taskCode.trim().toUpperCase() ===
+                                  tpl.code.toUpperCase() &&
+                                title.trim() === tpl.title.trim();
+                              return (
+                                <button
+                                  key={tpl.id}
+                                  type="button"
+                                  onClick={() => handleSelectTemplate(tpl)}
+                                  className={`flex w-full items-start gap-2.5 px-3 py-2 text-left transition-colors hover:bg-blue-50/70 ${
+                                    isSelected ? 'bg-blue-50' : ''
+                                  }`}
+                                >
+                                  <span className="mt-0.5 shrink-0 rounded border border-blue-200 bg-blue-50 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-blue-700">
+                                    {tpl.code}
+                                  </span>
+                                  <div className="min-w-0 flex-1">
+                                    <div className="text-xs font-medium text-slate-900 leading-snug">
+                                      {tpl.title}
+                                    </div>
+                                    {tpl.notes && (
+                                      <div className="mt-0.5 truncate text-[11px] text-slate-500">
+                                        {tpl.notes}
+                                      </div>
+                                    )}
+                                  </div>
+                                </button>
+                              );
+                            })
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
+              <div className="sm:col-span-4">
+                <div className="flex items-center justify-between mb-1.5">
+                  <label className="block text-xs font-medium text-slate-700">
+                    Mã công việc (ID)
+                  </label>
+                  {!fieldsDisabled && selectedProject && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setTaskCode(suggestCodeForProject(projectId, title))
+                      }
+                      className="inline-flex items-center gap-0.5 text-[11px] font-medium text-blue-600 hover:text-blue-700"
+                      title="Tạo mã bắt đầu bằng mã dự án"
+                    >
+                      <Sparkles className="h-3 w-3" />
+                      <span>Gợi ý</span>
+                    </button>
+                  )}
+                </div>
+                <input
+                  type="text"
+                  value={taskCode}
+                  disabled={fieldsDisabled}
+                  onChange={(e) => setTaskCode(e.target.value.toUpperCase())}
+                  placeholder={
+                    selectedProject?.code
+                      ? `VD: ${selectedProject.code}-01`
+                      : 'VD: HG-320-01'
+                  }
+                  maxLength={40}
+                  className="h-10 w-full rounded-lg border border-slate-200 px-3 font-mono text-sm font-semibold uppercase text-slate-900 placeholder:font-sans placeholder:font-normal placeholder:normal-case placeholder:text-slate-400 disabled:bg-slate-50 disabled:text-slate-900 focus:border-blue-600 focus:outline-none"
+                />
+              </div>
+
+              <div className="sm:col-span-8">
+                <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                  Nội dung chi tiết công việc <span className="text-rose-600">*</span>
+                </label>
+                <input
+                  ref={titleInputRef}
+                  type="text"
+                  value={title}
+                  disabled={fieldsDisabled}
+                  onChange={(e) => setTitle(e.target.value)}
+                  placeholder="Ví dụ: Lập bản vẽ kết cấu sườn chính tàu khách"
+                  className="h-10 w-full rounded-lg border border-slate-200 px-3 text-sm text-slate-900 placeholder:text-slate-400 disabled:bg-slate-50 disabled:text-slate-900 focus:border-blue-600 focus:outline-none"
+                />
               </div>
             </div>
 
@@ -565,6 +652,7 @@ interface ProjectModalProps {
   open: boolean;
   project: Project | null;
   members: Member[];
+  existingProjects?: Project[];
   onClose: () => void;
   onSave: (payload: Omit<Project, 'id'>, existingId?: string) => void;
 }
@@ -573,9 +661,11 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
   open,
   project,
   members,
+  existingProjects = [],
   onClose,
   onSave,
 }) => {
+  const [code, setCode] = useState('');
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [startDate, setStartDate] = useState('');
@@ -587,6 +677,7 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
     if (!open) return;
     setError('');
     if (project) {
+      setCode(project.code || '');
       setName(project.name);
       setDescription(project.description);
       setStartDate(project.startDate);
@@ -594,6 +685,7 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
       setManagerId(project.managerId);
     } else {
       const today = getTodayISO();
+      setCode('');
       setName('');
       setDescription('');
       setStartDate(today);
@@ -604,10 +696,38 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
 
   if (!open) return null;
 
+  const buildUsedProjectCodes = () => {
+    const used = new Set<string>();
+    existingProjects
+      .filter((p) => !project || p.id !== project.id)
+      .forEach((p) => {
+        const clean = normalizeCodeSegment(p.code || '', 30);
+        if (clean) used.add(clean);
+      });
+    return used;
+  };
+
+  const handleSuggestProjectCode = () => {
+    const used = buildUsedProjectCodes();
+    setCode(inferProjectCode(name, used));
+  };
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) {
       setError('Vui lòng nhập tên dự án.');
+      return;
+    }
+    const used = buildUsedProjectCodes();
+    const cleanCode = normalizeCodeSegment(code, 30) || inferProjectCode(name, used);
+    if (
+      existingProjects.some(
+        (p) =>
+          (!project || p.id !== project.id) &&
+          normalizeCodeSegment(p.code || '', 30) === cleanCode
+      )
+    ) {
+      setError(`Mã dự án "${cleanCode}" đã tồn tại. Vui lòng chọn mã khác.`);
       return;
     }
     if (startDate && endDate && endDate < startDate) {
@@ -616,6 +736,7 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
     }
     onSave(
       {
+        code: cleanCode,
         name: name.trim(),
         description: description.trim(),
         startDate,
@@ -661,17 +782,43 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
               </div>
             )}
 
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1.5">
-                Tên dự án <span className="text-rose-600">*</span>
-              </label>
-              <input
-                type="text"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="Ví dụ: Thiết kế Tàu tuần tra cao tốc HG-45"
-                className="h-10 w-full rounded-lg border border-slate-200 px-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none"
-              />
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
+              <div className="sm:col-span-4">
+                <div className="flex items-center justify-between mb-1.5">
+                  <label className="block text-xs font-medium text-slate-700">
+                    Mã dự án <span className="text-rose-600">*</span>
+                  </label>
+                  <button
+                    type="button"
+                    onClick={handleSuggestProjectCode}
+                    className="inline-flex items-center gap-0.5 text-[11px] font-medium text-blue-600 hover:text-blue-700"
+                  >
+                    <Sparkles className="h-3 w-3" />
+                    <span>Gợi ý</span>
+                  </button>
+                </div>
+                <input
+                  type="text"
+                  value={code}
+                  onChange={(e) => setCode(e.target.value.toUpperCase())}
+                  placeholder="VD: HG-45"
+                  maxLength={30}
+                  className="h-10 w-full rounded-lg border border-slate-200 px-3 font-mono text-sm font-semibold uppercase text-slate-900 placeholder:font-sans placeholder:font-normal placeholder:normal-case placeholder:text-slate-400 focus:border-blue-600 focus:outline-none"
+                />
+              </div>
+
+              <div className="sm:col-span-8">
+                <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                  Tên dự án <span className="text-rose-600">*</span>
+                </label>
+                <input
+                  type="text"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="Ví dụ: Thiết kế Tàu tuần tra cao tốc HG-45"
+                  className="h-10 w-full rounded-lg border border-slate-200 px-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none"
+                />
+              </div>
             </div>
 
             <div>
@@ -1010,7 +1157,9 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
 interface TaskTemplateModalProps {
   open: boolean;
   template: TaskTemplate | null;
-  existingCodes: string[];
+  projects: Project[];
+  existingTemplates: TaskTemplate[];
+  defaultProjectId?: string;
   onClose: () => void;
   onSave: (
     payload: Omit<TaskTemplate, 'id' | 'createdAt'>,
@@ -1021,43 +1170,73 @@ interface TaskTemplateModalProps {
 export const TaskTemplateModal: React.FC<TaskTemplateModalProps> = ({
   open,
   template,
-  existingCodes,
+  projects,
+  existingTemplates,
+  defaultProjectId,
   onClose,
   onSave,
 }) => {
+  const [projectId, setProjectId] = useState('');
   const [code, setCode] = useState('');
   const [title, setTitle] = useState('');
   const [notes, setNotes] = useState('');
   const [error, setError] = useState('');
 
+  const suggestCodeForProject = (targetProjId: string, nextTitle = '') => {
+    const proj = projects.find((p) => p.id === targetProjId);
+    const used = new Set(
+      existingTemplates
+        .filter((t) => t.projectId === targetProjId && (!template || t.id !== template.id))
+        .map((t) => t.code.trim().toUpperCase())
+    );
+    return inferLogicalTaskCode(nextTitle, used, proj?.code);
+  };
+
   useEffect(() => {
     if (!open) return;
     setError('');
     if (template) {
+      const pid = template.projectId || projects[0]?.id || '';
+      setProjectId(pid);
       setCode(template.code);
       setTitle(template.title);
       setNotes(template.notes);
     } else {
-      const used = new Set(existingCodes.map((c) => c.trim().toUpperCase()));
-      setCode(inferLogicalTaskCode('', used));
+      const initialProjId = defaultProjectId || projects[0]?.id || '';
+      const proj = projects.find((p) => p.id === initialProjId);
+      const used = new Set(
+        existingTemplates
+          .filter((t) => t.projectId === initialProjId)
+          .map((t) => t.code.trim().toUpperCase())
+      );
+      setProjectId(initialProjId);
+      setCode(inferLogicalTaskCode('', used, proj?.code));
       setTitle('');
       setNotes('');
     }
-  }, [open, template, existingCodes]);
+  }, [open, template, defaultProjectId, projects, existingTemplates]);
 
   if (!open) return null;
 
+  const selectedProject = projects.find((p) => p.id === projectId);
+
+  const handleProjectChange = (nextProjId: string) => {
+    setProjectId(nextProjId);
+    if (!template) {
+      setCode(suggestCodeForProject(nextProjId, title));
+    }
+  };
+
   const handleSuggestCode = () => {
-    const used = new Set(
-      existingCodes
-        .filter((c) => !template || c.toUpperCase() !== template.code.toUpperCase())
-        .map((c) => c.trim().toUpperCase())
-    );
-    setCode(inferLogicalTaskCode(title, used));
+    setCode(suggestCodeForProject(projectId, title));
   };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!projectId) {
+      setError('Vui lòng chọn dự án cho mã công việc này.');
+      return;
+    }
     const cleanCode = code.trim().toUpperCase();
     const cleanTitle = title.trim();
     if (!cleanCode) {
@@ -1068,18 +1247,20 @@ export const TaskTemplateModal: React.FC<TaskTemplateModalProps> = ({
       setError('Vui lòng nhập nội dung chi tiết công việc.');
       return;
     }
-    const isDuplicate = existingCodes.some(
-      (c) =>
-        c.trim().toUpperCase() === cleanCode &&
-        (!template || c.trim().toUpperCase() !== template.code.trim().toUpperCase())
+    const isDuplicate = existingTemplates.some(
+      (t) =>
+        t.projectId === projectId &&
+        t.code.trim().toUpperCase() === cleanCode &&
+        (!template || t.id !== template.id)
     );
     if (isDuplicate) {
-      setError(`Mã công việc "${cleanCode}" đã tồn tại trong danh mục.`);
+      setError(`Mã công việc "${cleanCode}" đã tồn tại trong dự án này.`);
       return;
     }
 
     onSave(
       {
+        projectId,
         code: cleanCode,
         title: cleanTitle,
         notes: notes.trim(),
@@ -1103,7 +1284,7 @@ export const TaskTemplateModal: React.FC<TaskTemplateModalProps> = ({
       >
         <div className="flex shrink-0 items-center justify-between border-b border-slate-200 px-5 py-4">
           <h2 id="template-modal-title" className="text-base font-semibold text-slate-900">
-            {template ? 'Chỉnh sửa mã công việc' : 'Thêm công việc vào danh mục'}
+            {template ? 'Chỉnh sửa mã công việc' : 'Thêm công việc vào danh mục dự án'}
           </h2>
           <button
             type="button"
@@ -1124,6 +1305,25 @@ export const TaskTemplateModal: React.FC<TaskTemplateModalProps> = ({
             )}
 
             <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                Thuộc dự án <span className="text-rose-600">*</span>
+              </label>
+              <select
+                value={projectId}
+                onChange={(e) => handleProjectChange(e.target.value)}
+                className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+              >
+                {projects.length === 0 && <option value="">Chưa có dự án</option>}
+                {projects.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.code ? `[${p.code}] ` : ''}
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
               <div className="flex items-center justify-between mb-1.5">
                 <label className="block text-xs font-medium text-slate-700">
                   Mã công việc (ID) <span className="text-rose-600">*</span>
@@ -1134,17 +1334,30 @@ export const TaskTemplateModal: React.FC<TaskTemplateModalProps> = ({
                   className="inline-flex items-center gap-1 text-[11px] font-medium text-blue-600 hover:text-blue-700"
                 >
                   <Sparkles className="h-3 w-3" />
-                  <span>Gợi ý mã hợp lý</span>
+                  <span>Gợi ý mã theo dự án</span>
                 </button>
               </div>
               <input
                 type="text"
                 value={code}
                 onChange={(e) => setCode(e.target.value.toUpperCase())}
-                placeholder="VD: TK-DH-01"
+                placeholder={
+                  selectedProject?.code
+                    ? `VD: ${selectedProject.code}-01`
+                    : 'VD: HG-320-01'
+                }
                 maxLength={40}
                 className="h-10 w-full rounded-lg border border-slate-200 px-3 font-mono text-sm font-semibold uppercase text-slate-900 placeholder:font-sans placeholder:font-normal placeholder:normal-case placeholder:text-slate-400 focus:border-blue-600 focus:outline-none"
               />
+              {selectedProject?.code && (
+                <p className="mt-1 text-[11px] text-slate-500">
+                  Mã đầu việc bắt đầu bằng mã dự án{' '}
+                  <span className="font-mono font-semibold text-blue-700">
+                    {selectedProject.code}
+                  </span>{' '}
+                  (ví dụ: <span className="font-mono">{selectedProject.code}-01</span>).
+                </p>
+              )}
             </div>
 
             <div>

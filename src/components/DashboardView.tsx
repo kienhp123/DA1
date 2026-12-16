@@ -672,9 +672,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     className="block w-full px-5 py-4 text-left hover:bg-slate-50 transition-colors group"
                   >
                     <div className="flex items-start justify-between gap-3">
-                      <span className="text-sm font-semibold text-slate-900 group-hover:text-blue-600 transition-colors">
-                        {proj.name}
-                      </span>
+                      <div className="flex items-start gap-2 min-w-0">
+                        {proj.code && (
+                          <span className="mt-0.5 shrink-0 rounded border border-blue-200 bg-blue-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-blue-700">
+                            {proj.code}
+                          </span>
+                        )}
+                        <span className="text-sm font-semibold text-slate-900 group-hover:text-blue-600 transition-colors">
+                          {proj.name}
+                        </span>
+                      </div>
                       <ArrowUpRight className="h-4 w-4 shrink-0 text-slate-400 group-hover:text-blue-600" />
                     </div>
 

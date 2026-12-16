@@ -51,6 +51,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
     if (!q) return projects;
     return projects.filter(
       (p) =>
+        (p.code || '').toLowerCase().includes(q) ||
         p.name.toLowerCase().includes(q) ||
         p.description.toLowerCase().includes(q)
     );
@@ -134,9 +135,16 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
               >
                 <div>
                   <div className="flex items-start justify-between gap-2">
-                    <h2 className="text-base font-semibold text-slate-900 group-hover:text-blue-600 transition-colors leading-snug">
-                      {project.name}
-                    </h2>
+                    <div className="min-w-0">
+                      {project.code && (
+                        <span className="mb-1.5 inline-flex items-center rounded border border-blue-200 bg-blue-50 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-blue-700">
+                          {project.code}
+                        </span>
+                      )}
+                      <h2 className="text-base font-semibold text-slate-900 group-hover:text-blue-600 transition-colors leading-snug">
+                        {project.name}
+                      </h2>
+                    </div>
 
                     {(canEdit || canDelete) && (
                       <div

@@ -75,6 +75,11 @@ export const ProjectWorkspaceView: React.FC<ProjectWorkspaceViewProps> = ({
       <section className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6">
         <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
           <div className="space-y-2 max-w-3xl">
+            {project.code && (
+              <span className="inline-flex items-center rounded-md border border-blue-200 bg-blue-50 px-2 py-0.5 font-mono text-xs font-bold text-blue-700">
+                {project.code}
+              </span>
+            )}
             <h1 className="text-2xl font-bold tracking-tight text-slate-900">
               {project.name}
             </h1>

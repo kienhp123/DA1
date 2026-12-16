@@ -88,6 +88,10 @@
       "description": "Ship design project of Công ty Hoàng Gia.",
       "type": "object",
       "properties": {
+        "code": {
+          "type": "string",
+          "maxLength": 30
+        },
         "name": {
           "type": "string",
           "minLength": 1,
@@ -210,6 +214,10 @@
       "description": "Admin-managed standard task catalog entry with code ID, detailed description, and default notes.",
       "type": "object",
       "properties": {
+        "projectId": {
+          "type": "string",
+          "maxLength": 128
+        },
         "code": {
           "type": "string",
           "minLength": 1,

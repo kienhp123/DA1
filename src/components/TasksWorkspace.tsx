@@ -458,6 +458,7 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
                 <option value="all">Tất cả dự án</option>
                 {projects.map((p) => (
                   <option key={p.id} value={p.id}>
+                    {p.code ? `[${p.code}] ` : ''}
                     {p.name}
                   </option>
                 ))}
@@ -755,6 +756,11 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
                     )}
                     <div className="min-w-0">
                       <div className="flex items-center gap-2">
+                        {section.project?.code && (
+                          <span className="shrink-0 rounded border border-blue-200 bg-blue-50 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-blue-700">
+                            {section.project.code}
+                          </span>
+                        )}
                         {section.project && onOpenProject ? (
                           <button
                             type="button"

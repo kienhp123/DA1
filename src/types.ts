@@ -23,6 +23,7 @@ export interface Member {
 
 export interface Project {
   id: string;
+  code?: string;
   name: string;
   description: string;
   startDate: string; // YYYY-MM-DD
@@ -50,6 +51,7 @@ export interface Task {
 
 export interface TaskTemplate {
   id: string;
+  projectId: string;
   code: string;
   title: string;
   notes: string;
