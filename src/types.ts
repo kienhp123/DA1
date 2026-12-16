@@ -39,6 +39,7 @@ export interface Task {
   id: string;
   taskCode?: string;
   dossierCode?: string;
+  dossierPath?: string;
   title: string;
   projectId: string;
   assigneeId: string;

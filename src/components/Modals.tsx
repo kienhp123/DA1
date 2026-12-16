@@ -1,9 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowLeft,
   BookOpen,
   Check,
   ChevronDown,
+  Copy,
+  ExternalLink,
+  FolderOpen,
   Pencil,
   Search,
   Sparkles,
@@ -79,6 +83,8 @@ export const TaskModal: React.FC<TaskModalProps> = ({
 }) => {
   const [taskCode, setTaskCode] = useState('');
   const [dossierCode, setDossierCode] = useState('');
+  const [dossierPath, setDossierPath] = useState('');
+  const [copiedPath, setCopiedPath] = useState(false);
   const [title, setTitle] = useState('');
   const [projectId, setProjectId] = useState('');
   const [assigneeId, setAssigneeId] = useState('');
@@ -91,6 +97,7 @@ export const TaskModal: React.FC<TaskModalProps> = ({
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pickerSearch, setPickerSearch] = useState('');
   const titleInputRef = useRef<HTMLInputElement>(null);
+  const dossierPathInputRef = useRef<HTMLInputElement>(null);
 
   const suggestCodeForProject = (targetProjId: string, currentTitle = '') => {
     const proj = projects.find((p) => p.id === targetProjId);
@@ -108,9 +115,11 @@ export const TaskModal: React.FC<TaskModalProps> = ({
     setError('');
     setPickerOpen(false);
     setPickerSearch('');
+    setCopiedPath(false);
     if (task) {
       setTaskCode(task.taskCode || '');
       setDossierCode(task.dossierCode || '');
+      setDossierPath(task.dossierPath || '');
       setTitle(task.title);
       setProjectId(task.projectId);
       setAssigneeId(task.assigneeId);
@@ -137,6 +146,7 @@ export const TaskModal: React.FC<TaskModalProps> = ({
           (proj?.code ? inferLogicalTaskCode(defaultTitle || '', used, proj.code) : '')
       );
       setDossierCode(defaultDossierCode || '');
+      setDossierPath('');
       setTitle(defaultTitle || '');
       setAssigneeId(members[0]?.id || '');
       setPriority('Trung bình');
@@ -198,6 +208,7 @@ export const TaskModal: React.FC<TaskModalProps> = ({
       // Revert unsaved edits back to original task values and return to mobile detail view
       setTaskCode(task.taskCode || '');
       setDossierCode(task.dossierCode || '');
+      setDossierPath(task.dossierPath || '');
       setTitle(task.title);
       setProjectId(task.projectId);
       setAssigneeId(task.assigneeId);
@@ -238,6 +249,18 @@ export const TaskModal: React.FC<TaskModalProps> = ({
     setPickerSearch('');
   };
 
+  const handleCopyDossierPath = async () => {
+    const val = dossierPath.trim();
+    if (!val || typeof navigator === 'undefined' || !navigator.clipboard) return;
+    try {
+      await navigator.clipboard.writeText(val);
+      setCopiedPath(true);
+      window.setTimeout(() => setCopiedPath(false), 1800);
+    } catch {
+      // Ignore clipboard error
+    }
+  };
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (fieldsDisabled) return;
@@ -253,6 +276,7 @@ export const TaskModal: React.FC<TaskModalProps> = ({
       {
         taskCode: taskCode.trim().toUpperCase(),
         dossierCode: dossierCode.trim(),
+        dossierPath: dossierPath.trim(),
         title: title.trim(),
         projectId,
         assigneeId,
@@ -578,7 +602,15 @@ export const TaskModal: React.FC<TaskModalProps> = ({
                 <select
                   value={status}
                   disabled={fieldsDisabled}
-                  onChange={(e) => setStatus(e.target.value as TaskStatus)}
+                  onChange={(e) => {
+                    const next = e.target.value as TaskStatus;
+                    setStatus(next);
+                    if (next === 'Chờ duyệt') {
+                      window.setTimeout(() => {
+                        dossierPathInputRef.current?.focus();
+                      }, 50);
+                    }
+                  }}
                   className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 disabled:bg-slate-50 disabled:text-slate-900 focus:border-blue-600 focus:outline-none"
                 >
                   {TASK_STATUSES.map((s) => (
@@ -602,6 +634,66 @@ export const TaskModal: React.FC<TaskModalProps> = ({
                 />
               </div>
             </div>
+
+            {(status === 'Chờ duyệt' || dossierPath.trim() !== '') && (
+              <div
+                className={`rounded-xl border p-3.5 space-y-2 ${
+                  status === 'Chờ duyệt' && !dossierPath.trim()
+                    ? 'border-amber-300 bg-amber-50/70'
+                    : 'border-slate-200 bg-slate-50/70'
+                }`}
+              >
+                {status === 'Chờ duyệt' && !dossierPath.trim() && (
+                  <div className="flex items-start gap-2 text-xs font-medium text-amber-900">
+                    <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600 mt-0.5" />
+                    <span>
+                      Công việc đang ở trạng thái <strong>Chờ duyệt</strong> — vui lòng nhập đường dẫn tới thư mục hoặc file hồ sơ để phục vụ kiểm tra và phê duyệt.
+                    </span>
+                  </div>
+                )}
+
+                <div className="flex items-center justify-between gap-2">
+                  <label className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700">
+                    <FolderOpen className="h-3.5 w-3.5 text-slate-500" />
+                    <span>Đường dẫn thư mục / file hồ sơ</span>
+                  </label>
+                  {dossierPath.trim() && (
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={handleCopyDossierPath}
+                        className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-600 hover:text-slate-900"
+                      >
+                        <Copy className="h-3 w-3" />
+                        <span>{copiedPath ? 'Đã chép' : 'Sao chép'}</span>
+                      </button>
+                      {/^https?:\/\//i.test(dossierPath.trim()) && (
+                        <a
+                          href={dossierPath.trim()}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-[11px] font-medium text-blue-600 hover:text-blue-700"
+                        >
+                          <ExternalLink className="h-3 w-3" />
+                          <span>Mở liên kết</span>
+                        </a>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                <input
+                  ref={dossierPathInputRef}
+                  type="text"
+                  value={dossierPath}
+                  disabled={fieldsDisabled}
+                  onChange={(e) => setDossierPath(e.target.value)}
+                  placeholder="VD: \\Server\HoSo\HG-320\BanVe hoặc https://drive.google.com/..."
+                  maxLength={500}
+                  className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 font-mono text-xs text-slate-900 placeholder:font-sans placeholder:text-slate-400 disabled:bg-slate-50 disabled:text-slate-900 focus:border-blue-600 focus:outline-none"
+                />
+              </div>
+            )}
 
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1.5">
@@ -1929,6 +2021,161 @@ export const ApplyTemplatesModal: React.FC<ApplyTemplatesModalProps> = ({
               {submitting
                 ? 'Đang áp dụng...'
                 : `Gán ${selectedIds.length} công việc vào dự án`}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+};
+
+/* -------------------------------------------------------------------------- */
+/*                     Review Path Prompt Modal (Chờ duyệt)                   */
+/* -------------------------------------------------------------------------- */
+
+interface ReviewPathModalProps {
+  task: Task | null;
+  onCancel: () => void;
+  onConfirm: (dossierPath?: string) => Promise<void>;
+}
+
+export const ReviewPathModal: React.FC<ReviewPathModalProps> = ({
+  task,
+  onCancel,
+  onConfirm,
+}) => {
+  const [pathValue, setPathValue] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!task) return;
+    setPathValue(task.dossierPath || '');
+    setSubmitting(false);
+    const timer = window.setTimeout(() => {
+      inputRef.current?.focus();
+    }, 50);
+    return () => window.clearTimeout(timer);
+  }, [task]);
+
+  if (!task) return null;
+
+  const handleSaveWithPath = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (submitting) return;
+    setSubmitting(true);
+    try {
+      await onConfirm(pathValue.trim());
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleSkipPath = async () => {
+    if (submitting) return;
+    setSubmitting(true);
+    try {
+      await onConfirm(undefined);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4">
+      <div
+        className="fixed inset-0 bg-slate-900/45 backdrop-blur-[1px]"
+        onClick={onCancel}
+        aria-hidden="true"
+      />
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="review-path-modal-title"
+        className="relative z-10 w-full sm:max-w-md rounded-t-2xl sm:rounded-xl border border-slate-200 bg-white shadow-xl overflow-hidden"
+      >
+        <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
+          <div className="flex items-center gap-2">
+            <FolderOpen className="h-4 w-4 text-amber-600" />
+            <h2
+              id="review-path-modal-title"
+              className="text-base font-semibold text-slate-900"
+            >
+              Chuyển sang Chờ duyệt
+            </h2>
+          </div>
+          <button
+            type="button"
+            onClick={onCancel}
+            className="rounded-md p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-900"
+            aria-label="Đóng hộp thoại"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+
+        <form onSubmit={handleSaveWithPath} className="p-5 space-y-4">
+          <div className="rounded-lg border border-amber-200 bg-amber-50/75 px-3.5 py-2.5 text-xs text-amber-900 flex items-start gap-2">
+            <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600 mt-0.5" />
+            <span>
+              Nhắc nhở: Khi đưa công việc sang trạng thái <strong>Chờ duyệt</strong>, hãy bổ sung đường dẫn tới thư mục hoặc file hồ sơ để người duyệt mở kiểm tra nhanh.
+            </span>
+          </div>
+
+          <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs space-y-1">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {task.taskCode && (
+                <span className="rounded border border-blue-200 bg-blue-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-blue-700">
+                  {task.taskCode}
+                </span>
+              )}
+              {task.dossierCode && (
+                <span className="rounded border border-slate-200 bg-white px-1.5 py-0.5 font-mono text-[10px] font-medium text-slate-600">
+                  HS: {task.dossierCode}
+                </span>
+              )}
+            </div>
+            <div className="font-medium text-slate-900">{task.title}</div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1.5">
+              Đường dẫn thư mục / file hồ sơ
+            </label>
+            <input
+              ref={inputRef}
+              type="text"
+              value={pathValue}
+              onChange={(e) => setPathValue(e.target.value)}
+              placeholder="VD: \\Server\HoSo\HG-320\BanVe hoặc https://drive.google.com/..."
+              maxLength={500}
+              className="h-10 w-full rounded-lg border border-slate-200 px-3 font-mono text-xs text-slate-900 placeholder:font-sans placeholder:text-slate-400 focus:border-blue-600 focus:outline-none"
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-slate-100">
+            <button
+              type="button"
+              onClick={onCancel}
+              disabled={submitting}
+              className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+            >
+              Hủy
+            </button>
+            <button
+              type="button"
+              onClick={handleSkipPath}
+              disabled={submitting}
+              className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100"
+            >
+              Chưa nhập, chỉ chuyển
+            </button>
+            <button
+              type="submit"
+              disabled={!pathValue.trim() || submitting}
+              className="rounded-lg bg-blue-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-50"
+            >
+              {submitting ? 'Đang lưu...' : 'Lưu đường dẫn & Chờ duyệt'}
             </button>
           </div>
         </form>

@@ -73,6 +73,7 @@ import {
   ConfirmModal,
   MemberModal,
   ProjectModal,
+  ReviewPathModal,
   TaskModal,
   TaskTemplateModal,
 } from './components/Modals';
@@ -198,6 +199,8 @@ export default function App() {
     open: boolean;
     project: Project | null;
   }>({ open: false, project: null });
+
+  const [reviewPathTask, setReviewPathTask] = useState<Task | null>(null);
 
   const [memberModalState, setMemberModalState] = useState<{
     open: boolean;
@@ -736,6 +739,16 @@ export default function App() {
     nextStatus: TaskStatus
   ) => {
     if (!canEditWork) return;
+    const targetTask = tasks.find((t) => t.id === taskId);
+    if (
+      nextStatus === 'Chờ duyệt' &&
+      targetTask &&
+      targetTask.status !== 'Chờ duyệt' &&
+      !targetTask.dossierPath?.trim()
+    ) {
+      setReviewPathTask(targetTask);
+      return;
+    }
     try {
       await updateTaskStatusDoc(taskId, nextStatus);
     } catch (err) {
@@ -1591,6 +1604,35 @@ export default function App() {
         tone={confirmState.tone}
         onCancel={() => setConfirmState((s) => ({ ...s, open: false }))}
         onConfirm={confirmState.onConfirm}
+      />
+
+      <ReviewPathModal
+        task={reviewPathTask}
+        onCancel={() => setReviewPathTask(null)}
+        onConfirm={async (dossierPath) => {
+          if (!reviewPathTask) return;
+          try {
+            await updateTaskStatusDoc(
+              reviewPathTask.id,
+              'Chờ duyệt',
+              dossierPath
+            );
+            setReviewPathTask(null);
+            showToast(
+              dossierPath
+                ? 'Đã lưu đường dẫn hồ sơ và chuyển công việc sang Chờ duyệt.'
+                : 'Đã chuyển công việc sang trạng thái Chờ duyệt.'
+            );
+          } catch (err) {
+            showToast(
+              extractErrorMessage(
+                err,
+                'Không thể cập nhật trạng thái và đường dẫn hồ sơ.'
+              ),
+              'error'
+            );
+          }
+        }}
       />
 
       {/* Toast Notification */}

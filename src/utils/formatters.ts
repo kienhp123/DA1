@@ -563,6 +563,7 @@ export function validateWorkspaceImport(raw: unknown): {
         ...t,
         taskCode: typeof t.taskCode === 'string' ? t.taskCode.trim().toUpperCase().slice(0, 40) : '',
         dossierCode: typeof t.dossierCode === 'string' ? t.dossierCode.trim().slice(0, 60) : '',
+        dossierPath: typeof t.dossierPath === 'string' ? t.dossierPath.trim().slice(0, 500) : '',
         assigneeId: t.assigneeId || '',
         dueDate: t.dueDate || '',
         notes: t.notes || '',

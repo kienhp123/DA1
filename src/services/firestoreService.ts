@@ -323,6 +323,7 @@ export function subscribeTasks(
           id: d.id,
           taskCode: data.taskCode ? String(data.taskCode) : undefined,
           dossierCode: data.dossierCode ? String(data.dossierCode) : undefined,
+          dossierPath: data.dossierPath ? String(data.dossierPath) : undefined,
           title: String(data.title || ''),
           projectId: String(data.projectId || ''),
           assigneeId: String(data.assigneeId || ''),
@@ -461,9 +462,11 @@ export async function writeWorkspaceToFirestore(
           ? trimStr(t.taskCode || '', 40).toUpperCase()
           : inferLogicalTaskCode(t.title, usedCodes, projCode);
         const cleanDossierCode = trimStr(t.dossierCode || '', 60);
+        const cleanDossierPath = trimStr(t.dossierPath || '', 500);
         batch2.set(doc(db, 'tasks', t.id), {
           taskCode: cleanCode,
           ...(cleanDossierCode ? { dossierCode: cleanDossierCode } : {}),
+          ...(cleanDossierPath ? { dossierPath: cleanDossierPath } : {}),
           title: trimStr(t.title, 240),
           projectId: trimStr(t.projectId, 128),
           assigneeId: trimStr(t.assigneeId, 128),
@@ -497,10 +500,12 @@ export async function createTaskDoc(
   const cleanActorName = trimStr(createdByName || '', 120);
   const cleanCode = trimStr(payload.taskCode || '', 40).toUpperCase();
   const cleanDossierCode = trimStr(payload.dossierCode || '', 60);
+  const cleanDossierPath = trimStr(payload.dossierPath || '', 500);
   try {
     await setDoc(doc(db, 'tasks', id), {
       ...(cleanCode ? { taskCode: cleanCode } : {}),
       ...(cleanDossierCode ? { dossierCode: cleanDossierCode } : {}),
+      ...(cleanDossierPath ? { dossierPath: cleanDossierPath } : {}),
       title: trimStr(payload.title, 240),
       projectId: trimStr(payload.projectId, 128),
       assigneeId: trimStr(payload.assigneeId, 128),
@@ -526,10 +531,12 @@ export async function updateTaskDoc(
   const path = `tasks/${taskId}`;
   const cleanCode = trimStr(payload.taskCode || '', 40).toUpperCase();
   const cleanDossierCode = trimStr(payload.dossierCode || '', 60);
+  const cleanDossierPath = trimStr(payload.dossierPath || '', 500);
   try {
     await updateDoc(doc(db, 'tasks', taskId), {
       taskCode: cleanCode,
       dossierCode: cleanDossierCode,
+      dossierPath: cleanDossierPath,
       title: trimStr(payload.title, 240),
       projectId: trimStr(payload.projectId, 128),
       assigneeId: trimStr(payload.assigneeId, 128),
@@ -546,12 +553,16 @@ export async function updateTaskDoc(
 
 export async function updateTaskStatusDoc(
   taskId: string,
-  status: TaskStatus
+  status: TaskStatus,
+  dossierPath?: string
 ): Promise<void> {
   const path = `tasks/${taskId}`;
   try {
     await updateDoc(doc(db, 'tasks', taskId), {
       status,
+      ...(dossierPath !== undefined
+        ? { dossierPath: trimStr(dossierPath, 500) }
+        : {}),
       updatedAt: serverTimestamp(),
     });
   } catch (error) {

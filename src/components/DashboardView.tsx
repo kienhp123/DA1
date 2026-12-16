@@ -3,8 +3,10 @@ import {
   AlertTriangle,
   ArrowUpRight,
   CheckCircle2,
+  Copy,
   FileDown,
   FolderKanban,
+  FolderOpen,
   Layers,
   Loader2,
   RotateCcw,
@@ -72,6 +74,25 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const [filterAssigneeId, setFilterAssigneeId] = useState<string>('all');
   const [filterStatus, setFilterStatus] = useState<string>('all');
   const [exportingKey, setExportingKey] = useState<string | null>(null);
+  const [copiedTaskId, setCopiedTaskId] = useState<string | null>(null);
+
+  const handleCopyPath = async (
+    e: React.MouseEvent,
+    taskId: string,
+    path: string
+  ) => {
+    e.stopPropagation();
+    if (!path || typeof navigator === 'undefined' || !navigator.clipboard) return;
+    try {
+      await navigator.clipboard.writeText(path);
+      setCopiedTaskId(taskId);
+      window.setTimeout(() => {
+        setCopiedTaskId((cur) => (cur === taskId ? null : cur));
+      }, 1800);
+    } catch {
+      // Ignore clipboard permission errors
+    }
+  };
 
   const memberMap = useMemo(() => {
     const map = new Map<string, Member>();
@@ -813,14 +834,69 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                         )}
                       </td>
 
-                      <td className="py-3 px-3 whitespace-nowrap">
-                        {task.dossierCode ? (
-                          <span className="inline-flex items-center rounded border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-[11px] font-medium text-slate-700">
-                            {task.dossierCode}
-                          </span>
-                        ) : (
-                          <span className="text-xs text-slate-400">—</span>
-                        )}
+                      <td
+                        className="py-3 px-3 whitespace-nowrap max-w-[220px]"
+                        onClick={(e) =>
+                          task.dossierPath ? e.stopPropagation() : undefined
+                        }
+                      >
+                        <div className="space-y-1">
+                          {task.dossierCode ? (
+                            <span className="inline-flex items-center rounded border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-[11px] font-medium text-slate-700">
+                              {task.dossierCode}
+                            </span>
+                          ) : (
+                            !task.dossierPath &&
+                            task.status !== 'Chờ duyệt' && (
+                              <span className="text-xs text-slate-400">—</span>
+                            )
+                          )}
+                          {task.dossierPath ? (
+                            <div className="flex items-center gap-1 text-[11px]">
+                              <FolderOpen className="h-3 w-3 shrink-0 text-blue-600" />
+                              {/^https?:\/\//i.test(task.dossierPath) ? (
+                                <a
+                                  href={task.dossierPath}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="truncate max-w-[160px] font-mono text-blue-700 hover:underline"
+                                  title={task.dossierPath}
+                                >
+                                  {task.dossierPath}
+                                </a>
+                              ) : (
+                                <span
+                                  className="truncate max-w-[160px] font-mono text-slate-600"
+                                  title={task.dossierPath}
+                                >
+                                  {task.dossierPath}
+                                </span>
+                              )}
+                              <button
+                                type="button"
+                                onClick={(e) =>
+                                  handleCopyPath(e, task.id, task.dossierPath!)
+                                }
+                                className="rounded p-0.5 text-slate-400 hover:bg-slate-200 hover:text-slate-900 shrink-0"
+                                title="Sao chép đường dẫn"
+                              >
+                                {copiedTaskId === task.id ? (
+                                  <span className="text-[10px] font-semibold text-emerald-700">
+                                    ✓
+                                  </span>
+                                ) : (
+                                  <Copy className="h-3 w-3" />
+                                )}
+                              </button>
+                            </div>
+                          ) : (
+                            task.status === 'Chờ duyệt' && (
+                              <div className="text-[11px] font-medium text-amber-700">
+                                Thiếu đường dẫn hồ sơ
+                              </div>
+                            )
+                          )}
+                        </div>
                       </td>
 
                       <td className="py-3 px-3 text-xs text-slate-600 max-w-[200px] truncate">

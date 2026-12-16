@@ -146,6 +146,10 @@
           "type": "string",
           "maxLength": 60
         },
+        "dossierPath": {
+          "type": "string",
+          "maxLength": 500
+        },
         "title": {
           "type": "string",
           "minLength": 1,

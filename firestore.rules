@@ -99,9 +99,10 @@ service cloud.firestore {
 
     function isValidTask(data) {
       return data.keys().hasAll(['title', 'projectId', 'assigneeId', 'priority', 'status', 'dueDate', 'notes', 'createdBy', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['taskCode', 'dossierCode', 'title', 'projectId', 'assigneeId', 'priority', 'status', 'dueDate', 'notes', 'createdBy', 'createdByName', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['taskCode', 'dossierCode', 'dossierPath', 'title', 'projectId', 'assigneeId', 'priority', 'status', 'dueDate', 'notes', 'createdBy', 'createdByName', 'createdAt', 'updatedAt']) &&
         (!('taskCode' in data) || (data.taskCode is string && data.taskCode.size() <= 40)) &&
         (!('dossierCode' in data) || (data.dossierCode is string && data.dossierCode.size() <= 60)) &&
+        (!('dossierPath' in data) || (data.dossierPath is string && data.dossierPath.size() <= 500)) &&
         data.title is string && data.title.size() >= 1 && data.title.size() <= 240 &&
         isValidId(data.projectId) &&
         data.assigneeId is string && data.assigneeId.size() <= 128 &&
@@ -251,15 +252,16 @@ service cloud.firestore {
         (
           (
             isAdmin() &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['taskCode', 'dossierCode', 'title', 'projectId', 'assigneeId', 'priority', 'status', 'dueDate', 'notes', 'updatedAt'])
+            incoming().diff(existing()).affectedKeys().hasOnly(['taskCode', 'dossierCode', 'dossierPath', 'title', 'projectId', 'assigneeId', 'priority', 'status', 'dueDate', 'notes', 'updatedAt'])
           ) ||
           (
             isMember() &&
             (
               incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) ||
+              incoming().diff(existing()).affectedKeys().hasOnly(['status', 'dossierPath', 'updatedAt']) ||
               (
                 existing().status != 'Hoàn thành' &&
-                incoming().diff(existing()).affectedKeys().hasOnly(['taskCode', 'dossierCode', 'title', 'projectId', 'assigneeId', 'priority', 'status', 'dueDate', 'notes', 'updatedAt'])
+                incoming().diff(existing()).affectedKeys().hasOnly(['taskCode', 'dossierCode', 'dossierPath', 'title', 'projectId', 'assigneeId', 'priority', 'status', 'dueDate', 'notes', 'updatedAt'])
               )
             )
           )
