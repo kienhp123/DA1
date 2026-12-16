@@ -74,6 +74,27 @@ export function formatDateVN(dateStr: string): string {
   return `${parts[2]}/${parts[1]}/${parts[0]}`;
 }
 
+export function formatRelativeDateTimeVN(isoStr: string): string {
+  if (!isoStr) return '';
+  const time = new Date(isoStr).getTime();
+  if (Number.isNaN(time)) return '';
+
+  const diffMs = Date.now() - time;
+  const diffMin = Math.floor(diffMs / 60000);
+  if (diffMin < 1) return 'Vừa xong';
+  if (diffMin < 60) return `${diffMin} phút trước`;
+  const diffHours = Math.floor(diffMin / 60);
+  if (diffHours < 24) return `${diffHours} giờ trước`;
+
+  const d = new Date(time);
+  const dd = String(d.getDate()).padStart(2, '0');
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const yyyy = d.getFullYear();
+  const hh = String(d.getHours()).padStart(2, '0');
+  const min = String(d.getMinutes()).padStart(2, '0');
+  return `${dd}/${mm}/${yyyy} ${hh}:${min}`;
+}
+
 export function isTaskOverdue(task: Task, referenceDate = getTodayISO()): boolean {
   if (task.status === 'Hoàn thành') return false;
   if (!task.dueDate) return false;
@@ -116,6 +137,80 @@ export function getInitials(name: string): string {
 
 export function generateId(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+}
+
+export function inferTaskCodePrefix(title: string): string {
+  const lower = title.toLowerCase();
+  if (
+    lower.includes('đường hình') ||
+    lower.includes('thân tàu') ||
+    lower.includes('ổn định nguyên vẹn')
+  ) {
+    return 'TK-DH';
+  }
+  if (
+    lower.includes('động lực') ||
+    lower.includes('đường ống') ||
+    lower.includes('buồng máy') ||
+    lower.includes('chữa cháy') ||
+    lower.includes('nước dằn')
+  ) {
+    return 'TK-MT';
+  }
+  if (
+    lower.includes('tủ điện') ||
+    lower.includes('hệ thống điện') ||
+    lower.includes('chiếu sáng') ||
+    lower.includes('tự động')
+  ) {
+    return 'TK-DL';
+  }
+  if (
+    lower.includes('đăng kiểm') ||
+    lower.includes('ngập khoang') ||
+    lower.includes('ổn định tai nạn') ||
+    lower.includes('hồ sơ trình duyệt')
+  ) {
+    return 'TK-DK';
+  }
+  if (
+    lower.includes('kết cấu') ||
+    lower.includes('đáy đôi') ||
+    lower.includes('hàn vỏ') ||
+    lower.includes('thử kín')
+  ) {
+    return 'TK-KC';
+  }
+  if (lower.includes('bố trí chung') || lower.includes('buồng lái')) {
+    return 'TK-BC';
+  }
+  if (
+    lower.includes('cfd') ||
+    lower.includes('thủy động') ||
+    lower.includes('lực cản')
+  ) {
+    return 'TK-TD';
+  }
+  return 'TK-CV';
+}
+
+export function inferLogicalTaskCode(
+  title: string,
+  usedCodes: Set<string>
+): string {
+  const prefix = inferTaskCodePrefix(title);
+  let seq = 1;
+  while (seq < 9999) {
+    const candidate = `${prefix}-${String(seq).padStart(2, '0')}`;
+    if (!usedCodes.has(candidate.toUpperCase())) {
+      usedCodes.add(candidate.toUpperCase());
+      return candidate;
+    }
+    seq += 1;
+  }
+  const fallback = `${prefix}-${Date.now().toString(36).slice(-4).toUpperCase()}`;
+  usedCodes.add(fallback);
+  return fallback;
 }
 
 export function validateWorkspaceImport(raw: unknown): {
@@ -188,6 +283,7 @@ export function validateWorkspaceImport(raw: unknown): {
       })),
       tasks: candidate.tasks.map((t) => ({
         ...t,
+        taskCode: typeof t.taskCode === 'string' ? t.taskCode.trim().toUpperCase().slice(0, 40) : '',
         assigneeId: t.assigneeId || '',
         dueDate: t.dueDate || '',
         notes: t.notes || '',

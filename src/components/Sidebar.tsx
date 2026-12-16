@@ -1,5 +1,6 @@
 import React, { useRef } from 'react';
 import {
+  BookOpen,
   CheckSquare,
   Download,
   FolderKanban,
@@ -66,7 +67,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
     { id: 'projects', label: 'Dự án', icon: FolderKanban },
     { id: 'team', label: 'Nhân sự', icon: Users },
     ...(isAdmin
-      ? [{ id: 'accounts' as NavSection, label: 'Tài khoản', icon: ShieldCheck }]
+      ? [
+          {
+            id: 'catalog' as NavSection,
+            label: 'Danh mục mã việc',
+            icon: BookOpen,
+          },
+          { id: 'accounts' as NavSection, label: 'Tài khoản', icon: ShieldCheck },
+        ]
       : []),
   ];
 

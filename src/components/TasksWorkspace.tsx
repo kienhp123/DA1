@@ -118,9 +118,10 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
       if (priorityFilter !== 'all' && t.priority !== priorityFilter) return false;
       if (statusFilter !== 'all' && t.status !== statusFilter) return false;
       if (q) {
+        const matchCode = (t.taskCode || '').toLowerCase().includes(q);
         const matchTitle = t.title.toLowerCase().includes(q);
         const matchNotes = t.notes.toLowerCase().includes(q);
-        if (!matchTitle && !matchNotes) return false;
+        if (!matchCode && !matchTitle && !matchNotes) return false;
       }
       return true;
     });
@@ -431,7 +432,7 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Tìm tên công việc, ghi chú..."
+                placeholder="Tìm mã ID, tên công việc, ghi chú..."
                 className="h-9 w-full rounded-lg border border-slate-200 bg-slate-50 pl-9 pr-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:bg-white focus:outline-none"
               />
             </div>
@@ -626,8 +627,17 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
                             <PriorityLabel priority={task.priority} />
                           </div>
 
-                          {/* Task Title */}
-                          <h4 className="mt-1.5 text-sm font-semibold text-slate-900 group-hover:text-blue-700 leading-snug">
+                          {/* Task Code + Title */}
+                          {task.taskCode && (
+                            <span className="mt-1.5 inline-flex items-center rounded border border-blue-200 bg-blue-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-blue-700">
+                              {task.taskCode}
+                            </span>
+                          )}
+                          <h4
+                            className={`${
+                              task.taskCode ? 'mt-1' : 'mt-1.5'
+                            } text-sm font-semibold text-slate-900 group-hover:text-blue-700 leading-snug`}
+                          >
                             {task.title}
                           </h4>
 
@@ -834,8 +844,13 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
                               className="cursor-pointer transition-colors hover:bg-slate-50"
                             >
                               <td className="py-3 pl-5 pr-3 max-w-[360px]">
-                                <div className="font-medium text-slate-900">
-                                  {task.title}
+                                <div className="flex items-start gap-1.5 font-medium text-slate-900">
+                                  {task.taskCode && (
+                                    <span className="mt-0.5 shrink-0 rounded border border-blue-200 bg-blue-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-blue-700">
+                                      {task.taskCode}
+                                    </span>
+                                  )}
+                                  <span>{task.title}</span>
                                 </div>
                                 {task.notes && (
                                   <div className="text-xs text-slate-500 truncate mt-0.5">

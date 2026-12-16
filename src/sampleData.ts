@@ -1,4 +1,4 @@
-import type { WorkspaceData } from './types';
+import type { TaskTemplate, WorkspaceData } from './types';
 
 export const SAMPLE_DATA: WorkspaceData = {
   members: [
@@ -70,6 +70,7 @@ export const SAMPLE_DATA: WorkspaceData = {
   tasks: [
     {
       id: 'task-1',
+      taskCode: 'TK-DH-01',
       title: 'Lập bản vẽ đường hình thân tàu & kiểm tra ổn định nguyên vẹn HG-320',
       projectId: 'proj-1',
       assigneeId: 'mem-2',
@@ -80,6 +81,7 @@ export const SAMPLE_DATA: WorkspaceData = {
     },
     {
       id: 'task-2',
+      taskCode: 'TK-MT-01',
       title: 'Tính toán chọn hệ động lực đẩy chính & tuyến đường ống buồng máy',
       projectId: 'proj-1',
       assigneeId: 'mem-3',
@@ -90,6 +92,7 @@ export const SAMPLE_DATA: WorkspaceData = {
     },
     {
       id: 'task-3',
+      taskCode: 'TK-DL-01',
       title: 'Thiết kế sơ đồ nguyên lý hệ thống điện tàu & phân vùng chiếu sáng',
       projectId: 'proj-1',
       assigneeId: 'mem-5',
@@ -100,6 +103,7 @@ export const SAMPLE_DATA: WorkspaceData = {
     },
     {
       id: 'task-4',
+      taskCode: 'TK-DK-01',
       title: 'Kiểm tra hồ sơ tính toán ổn định tai nạn & ngập khoang gửi Đăng kiểm',
       projectId: 'proj-1',
       assigneeId: 'mem-4',
@@ -110,6 +114,7 @@ export const SAMPLE_DATA: WorkspaceData = {
     },
     {
       id: 'task-5',
+      taskCode: 'TK-MT-02',
       title: 'Thiết kế hệ thống đường ống chữa cháy bọt & vòi phun FIFI-1',
       projectId: 'proj-2',
       assigneeId: 'mem-3',
@@ -120,6 +125,7 @@ export const SAMPLE_DATA: WorkspaceData = {
     },
     {
       id: 'task-6',
+      taskCode: 'TK-KC-01',
       title: 'Lập bản vẽ kết cấu phân đoạn đáy đôi & bệ máy chính tàu kéo T08',
       projectId: 'proj-2',
       assigneeId: 'mem-2',
@@ -130,6 +136,7 @@ export const SAMPLE_DATA: WorkspaceData = {
     },
     {
       id: 'task-7',
+      taskCode: 'TK-DL-02',
       title: 'Thiết kế tủ điện chính MSB & hệ thống điều khiển tời kéo thủy lực',
       projectId: 'proj-2',
       assigneeId: 'mem-5',
@@ -140,6 +147,7 @@ export const SAMPLE_DATA: WorkspaceData = {
     },
     {
       id: 'task-8',
+      taskCode: 'TK-KC-02',
       title: 'Thẩm định quy trình hàn vỏ thép & thử kín các két nhiên liệu',
       projectId: 'proj-2',
       assigneeId: 'mem-4',
@@ -150,6 +158,7 @@ export const SAMPLE_DATA: WorkspaceData = {
     },
     {
       id: 'task-9',
+      taskCode: 'TK-BC-01',
       title: 'Phê duyệt bố trí chung buồng lái & tầm nhìn quan sát 360 độ',
       projectId: 'proj-2',
       assigneeId: 'mem-1',
@@ -160,6 +169,7 @@ export const SAMPLE_DATA: WorkspaceData = {
     },
     {
       id: 'task-10',
+      taskCode: 'TK-TD-01',
       title: 'Mô phỏng CFD đánh giá lực cản mũi quả lê mới cho tàu 5000 DWT',
       projectId: 'proj-3',
       assigneeId: 'mem-2',
@@ -170,6 +180,7 @@ export const SAMPLE_DATA: WorkspaceData = {
     },
     {
       id: 'task-11',
+      taskCode: 'TK-MT-03',
       title: 'Hoàn thiện thuyết minh kỹ thuật cải hoán lắp đặt hệ thống xử lý nước dằn',
       projectId: 'proj-3',
       assigneeId: 'mem-1',
@@ -180,6 +191,7 @@ export const SAMPLE_DATA: WorkspaceData = {
     },
     {
       id: 'task-12',
+      taskCode: 'TK-DK-02',
       title: 'Tổng hợp bộ hồ sơ trình duyệt cải hoán nộp Cục Đăng kiểm Việt Nam',
       projectId: 'proj-3',
       assigneeId: 'mem-4',
@@ -190,3 +202,10 @@ export const SAMPLE_DATA: WorkspaceData = {
     },
   ],
 };
+
+export const SAMPLE_TASK_CATALOG: Omit<TaskTemplate, 'id' | 'createdAt'>[] =
+  SAMPLE_DATA.tasks.map((t) => ({
+    code: t.taskCode || '',
+    title: t.title,
+    notes: t.notes,
+  }));

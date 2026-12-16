@@ -1,8 +1,26 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, Check, Pencil, Trash2, X } from 'lucide-react';
-import { Member, Priority, Project, Task, TaskStatus } from '../types';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ArrowLeft,
+  BookOpen,
+  Check,
+  ChevronDown,
+  Pencil,
+  Search,
+  Sparkles,
+  Trash2,
+  X,
+} from 'lucide-react';
+import {
+  Member,
+  Priority,
+  Project,
+  Task,
+  TaskStatus,
+  TaskTemplate,
+} from '../types';
 import {
   getTodayISO,
+  inferLogicalTaskCode,
   MEMBER_COLORS,
   PRIORITIES,
   TASK_STATUSES,
@@ -17,9 +35,15 @@ interface TaskModalProps {
   task: Task | null;
   projects: Project[];
   members: Member[];
+  taskTemplates?: TaskTemplate[];
   defaultProjectId?: string;
   defaultStatus?: TaskStatus;
+  defaultTaskCode?: string;
+  defaultTitle?: string;
+  defaultNotes?: string;
   readOnly?: boolean;
+  isAdmin?: boolean;
+  onOpenCatalog?: () => void;
   onClose: () => void;
   onSave: (payload: Omit<Task, 'id'>, existingId?: string) => void;
   onDelete?: (task: Task) => void;
@@ -30,13 +54,20 @@ export const TaskModal: React.FC<TaskModalProps> = ({
   task,
   projects,
   members,
+  taskTemplates = [],
   defaultProjectId,
   defaultStatus,
+  defaultTaskCode,
+  defaultTitle,
+  defaultNotes,
   readOnly = false,
+  isAdmin = false,
+  onOpenCatalog,
   onClose,
   onSave,
   onDelete,
 }) => {
+  const [taskCode, setTaskCode] = useState('');
   const [title, setTitle] = useState('');
   const [projectId, setProjectId] = useState('');
   const [assigneeId, setAssigneeId] = useState('');
@@ -46,12 +77,17 @@ export const TaskModal: React.FC<TaskModalProps> = ({
   const [notes, setNotes] = useState('');
   const [error, setError] = useState('');
   const [isEditing, setIsEditing] = useState(true);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [pickerSearch, setPickerSearch] = useState('');
   const titleInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!open) return;
     setError('');
+    setPickerOpen(false);
+    setPickerSearch('');
     if (task) {
+      setTaskCode(task.taskCode || '');
       setTitle(task.title);
       setProjectId(task.projectId);
       setAssigneeId(task.assigneeId);
@@ -64,16 +100,39 @@ export const TaskModal: React.FC<TaskModalProps> = ({
         typeof window !== 'undefined' && window.innerWidth < 640;
       setIsEditing(!readOnly && !isMobile);
     } else {
-      setTitle('');
+      setTaskCode(defaultTaskCode || '');
+      setTitle(defaultTitle || '');
       setProjectId(defaultProjectId || projects[0]?.id || '');
       setAssigneeId(members[0]?.id || '');
       setPriority('Trung bình');
       setStatus(defaultStatus || 'Cần làm');
       setDueDate(getTodayISO());
-      setNotes('');
+      setNotes(defaultNotes || '');
       setIsEditing(!readOnly);
     }
-  }, [open, task, defaultProjectId, defaultStatus, projects, members, readOnly]);
+  }, [
+    open,
+    task,
+    defaultProjectId,
+    defaultStatus,
+    defaultTaskCode,
+    defaultTitle,
+    defaultNotes,
+    projects,
+    members,
+    readOnly,
+  ]);
+
+  const filteredTemplates = useMemo(() => {
+    const q = pickerSearch.trim().toLowerCase();
+    if (!q) return taskTemplates;
+    return taskTemplates.filter(
+      (tpl) =>
+        tpl.code.toLowerCase().includes(q) ||
+        tpl.title.toLowerCase().includes(q) ||
+        tpl.notes.toLowerCase().includes(q)
+    );
+  }, [taskTemplates, pickerSearch]);
 
   if (!open) return null;
 
@@ -90,6 +149,7 @@ export const TaskModal: React.FC<TaskModalProps> = ({
   const handleCancelEditOrBack = () => {
     if (task && isEditing && typeof window !== 'undefined' && window.innerWidth < 640) {
       // Revert unsaved edits back to original task values and return to mobile detail view
+      setTaskCode(task.taskCode || '');
       setTitle(task.title);
       setProjectId(task.projectId);
       setAssigneeId(task.assigneeId);
@@ -98,10 +158,19 @@ export const TaskModal: React.FC<TaskModalProps> = ({
       setDueDate(task.dueDate);
       setNotes(task.notes);
       setError('');
+      setPickerOpen(false);
       setIsEditing(false);
       return;
     }
     onClose();
+  };
+
+  const handleSelectTemplate = (tpl: TaskTemplate) => {
+    setTaskCode(tpl.code);
+    setTitle(tpl.title);
+    setNotes(tpl.notes);
+    setPickerOpen(false);
+    setPickerSearch('');
   };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -117,6 +186,7 @@ export const TaskModal: React.FC<TaskModalProps> = ({
     }
     onSave(
       {
+        taskCode: taskCode.trim().toUpperCase(),
         title: title.trim(),
         projectId,
         assigneeId,
@@ -201,19 +271,129 @@ export const TaskModal: React.FC<TaskModalProps> = ({
               </div>
             )}
 
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1.5">
-                Tên công việc <span className="text-rose-600">*</span>
-              </label>
-              <input
-                ref={titleInputRef}
-                type="text"
-                value={title}
-                disabled={fieldsDisabled}
-                onChange={(e) => setTitle(e.target.value)}
-                placeholder="Ví dụ: Lập bản vẽ kết cấu sườn chính tàu khách"
-                className="h-10 w-full rounded-lg border border-slate-200 px-3 text-sm text-slate-900 placeholder:text-slate-400 disabled:bg-slate-50 disabled:text-slate-900 focus:border-blue-600 focus:outline-none"
-              />
+            {/* Catalog Picker (Shown when editing/assigning tasks) */}
+            {!fieldsDisabled && taskTemplates.length > 0 && (
+              <div className="rounded-lg border border-blue-200 bg-blue-50/50 p-3 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-900">
+                    <BookOpen className="h-3.5 w-3.5 text-blue-600" />
+                    <span>Chọn từ danh mục công việc (Mã ID &amp; Chi tiết)</span>
+                  </span>
+                  {isAdmin && onOpenCatalog && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onOpenCatalog();
+                      }}
+                      className="text-[11px] font-medium text-blue-700 hover:underline whitespace-nowrap"
+                    >
+                      Quản lý danh mục
+                    </button>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setPickerOpen((v) => !v)}
+                  className="flex h-9 w-full items-center justify-between gap-2 rounded-lg border border-blue-200 bg-white px-3 text-left text-xs font-medium text-slate-700 hover:border-blue-400 transition-colors"
+                >
+                  <span className="truncate">
+                    {taskCode && title
+                      ? `[${taskCode}] ${title}`
+                      : `Chọn trong ${taskTemplates.length} mã công việc có sẵn...`}
+                  </span>
+                  <ChevronDown
+                    className={`h-4 w-4 shrink-0 text-slate-400 transition-transform ${
+                      pickerOpen ? 'rotate-180' : ''
+                    }`}
+                  />
+                </button>
+
+                {pickerOpen && (
+                  <div className="rounded-lg border border-slate-200 bg-white shadow-sm overflow-hidden">
+                    <div className="relative border-b border-slate-100 p-2">
+                      <Search className="pointer-events-none absolute left-4 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                      <input
+                        type="text"
+                        value={pickerSearch}
+                        onChange={(e) => setPickerSearch(e.target.value)}
+                        placeholder="Tìm theo mã ID hoặc nội dung chi tiết..."
+                        className="h-8 w-full rounded-md border border-slate-200 bg-slate-50 pl-8 pr-2.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:bg-white focus:outline-none"
+                      />
+                    </div>
+                    <div className="max-h-52 overflow-y-auto divide-y divide-slate-100">
+                      {filteredTemplates.length === 0 ? (
+                        <div className="px-3 py-4 text-center text-xs text-slate-400">
+                          Không tìm thấy công việc phù hợp.
+                        </div>
+                      ) : (
+                        filteredTemplates.map((tpl) => {
+                          const isSelected =
+                            taskCode.trim().toUpperCase() === tpl.code.toUpperCase() &&
+                            title.trim() === tpl.title.trim();
+                          return (
+                            <button
+                              key={tpl.id}
+                              type="button"
+                              onClick={() => handleSelectTemplate(tpl)}
+                              className={`flex w-full items-start gap-2.5 px-3 py-2 text-left transition-colors hover:bg-blue-50/70 ${
+                                isSelected ? 'bg-blue-50' : ''
+                              }`}
+                            >
+                              <span className="mt-0.5 shrink-0 rounded border border-blue-200 bg-blue-50 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-blue-700">
+                                {tpl.code}
+                              </span>
+                              <div className="min-w-0 flex-1">
+                                <div className="text-xs font-medium text-slate-900 leading-snug">
+                                  {tpl.title}
+                                </div>
+                                {tpl.notes && (
+                                  <div className="mt-0.5 truncate text-[11px] text-slate-500">
+                                    {tpl.notes}
+                                  </div>
+                                )}
+                              </div>
+                            </button>
+                          );
+                        })
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
+              <div className="sm:col-span-4">
+                <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                  Mã công việc (ID)
+                </label>
+                <input
+                  type="text"
+                  value={taskCode}
+                  disabled={fieldsDisabled}
+                  onChange={(e) => setTaskCode(e.target.value.toUpperCase())}
+                  placeholder="VD: TK-DH-01"
+                  maxLength={40}
+                  className="h-10 w-full rounded-lg border border-slate-200 px-3 font-mono text-sm font-semibold uppercase text-slate-900 placeholder:font-sans placeholder:font-normal placeholder:normal-case placeholder:text-slate-400 disabled:bg-slate-50 disabled:text-slate-900 focus:border-blue-600 focus:outline-none"
+                />
+              </div>
+
+              <div className="sm:col-span-8">
+                <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                  Nội dung chi tiết công việc <span className="text-rose-600">*</span>
+                </label>
+                <input
+                  ref={titleInputRef}
+                  type="text"
+                  value={title}
+                  disabled={fieldsDisabled}
+                  onChange={(e) => setTitle(e.target.value)}
+                  placeholder="Ví dụ: Lập bản vẽ kết cấu sườn chính tàu khách"
+                  className="h-10 w-full rounded-lg border border-slate-200 px-3 text-sm text-slate-900 placeholder:text-slate-400 disabled:bg-slate-50 disabled:text-slate-900 focus:border-blue-600 focus:outline-none"
+                />
+              </div>
             </div>
 
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -818,6 +998,200 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
             {confirmLabel}
           </button>
         </div>
+      </div>
+    </div>
+  );
+};
+
+/* -------------------------------------------------------------------------- */
+/*                             Task Template Modal                            */
+/* -------------------------------------------------------------------------- */
+
+interface TaskTemplateModalProps {
+  open: boolean;
+  template: TaskTemplate | null;
+  existingCodes: string[];
+  onClose: () => void;
+  onSave: (
+    payload: Omit<TaskTemplate, 'id' | 'createdAt'>,
+    existingId?: string
+  ) => void;
+}
+
+export const TaskTemplateModal: React.FC<TaskTemplateModalProps> = ({
+  open,
+  template,
+  existingCodes,
+  onClose,
+  onSave,
+}) => {
+  const [code, setCode] = useState('');
+  const [title, setTitle] = useState('');
+  const [notes, setNotes] = useState('');
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (!open) return;
+    setError('');
+    if (template) {
+      setCode(template.code);
+      setTitle(template.title);
+      setNotes(template.notes);
+    } else {
+      const used = new Set(existingCodes.map((c) => c.trim().toUpperCase()));
+      setCode(inferLogicalTaskCode('', used));
+      setTitle('');
+      setNotes('');
+    }
+  }, [open, template, existingCodes]);
+
+  if (!open) return null;
+
+  const handleSuggestCode = () => {
+    const used = new Set(
+      existingCodes
+        .filter((c) => !template || c.toUpperCase() !== template.code.toUpperCase())
+        .map((c) => c.trim().toUpperCase())
+    );
+    setCode(inferLogicalTaskCode(title, used));
+  };
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanCode = code.trim().toUpperCase();
+    const cleanTitle = title.trim();
+    if (!cleanCode) {
+      setError('Vui lòng nhập mã công việc (ID).');
+      return;
+    }
+    if (!cleanTitle) {
+      setError('Vui lòng nhập nội dung chi tiết công việc.');
+      return;
+    }
+    const isDuplicate = existingCodes.some(
+      (c) =>
+        c.trim().toUpperCase() === cleanCode &&
+        (!template || c.trim().toUpperCase() !== template.code.trim().toUpperCase())
+    );
+    if (isDuplicate) {
+      setError(`Mã công việc "${cleanCode}" đã tồn tại trong danh mục.`);
+      return;
+    }
+
+    onSave(
+      {
+        code: cleanCode,
+        title: cleanTitle,
+        notes: notes.trim(),
+      },
+      template?.id
+    );
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4">
+      <div
+        className="fixed inset-0 bg-slate-900/45 backdrop-blur-[1px]"
+        onClick={onClose}
+        aria-hidden="true"
+      />
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="template-modal-title"
+        className="relative z-10 flex max-h-[95dvh] sm:max-h-[90dvh] w-full sm:max-w-lg flex-col rounded-t-2xl sm:rounded-xl border border-slate-200 bg-white shadow-xl"
+      >
+        <div className="flex shrink-0 items-center justify-between border-b border-slate-200 px-5 py-4">
+          <h2 id="template-modal-title" className="text-base font-semibold text-slate-900">
+            {template ? 'Chỉnh sửa mã công việc' : 'Thêm công việc vào danh mục'}
+          </h2>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-md p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-900"
+            aria-label="Đóng hộp thoại"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
+          <div className="flex-1 overflow-y-auto p-5 space-y-4">
+            {error && (
+              <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700">
+                {error}
+              </div>
+            )}
+
+            <div>
+              <div className="flex items-center justify-between mb-1.5">
+                <label className="block text-xs font-medium text-slate-700">
+                  Mã công việc (ID) <span className="text-rose-600">*</span>
+                </label>
+                <button
+                  type="button"
+                  onClick={handleSuggestCode}
+                  className="inline-flex items-center gap-1 text-[11px] font-medium text-blue-600 hover:text-blue-700"
+                >
+                  <Sparkles className="h-3 w-3" />
+                  <span>Gợi ý mã hợp lý</span>
+                </button>
+              </div>
+              <input
+                type="text"
+                value={code}
+                onChange={(e) => setCode(e.target.value.toUpperCase())}
+                placeholder="VD: TK-DH-01"
+                maxLength={40}
+                className="h-10 w-full rounded-lg border border-slate-200 px-3 font-mono text-sm font-semibold uppercase text-slate-900 placeholder:font-sans placeholder:font-normal placeholder:normal-case placeholder:text-slate-400 focus:border-blue-600 focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                Nội dung chi tiết <span className="text-rose-600">*</span>
+              </label>
+              <input
+                type="text"
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                placeholder="Ví dụ: Lập bản vẽ đường hình thân tàu & kiểm tra ổn định"
+                maxLength={240}
+                className="h-10 w-full rounded-lg border border-slate-200 px-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                Ghi chú mặc định
+              </label>
+              <textarea
+                rows={3}
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+                placeholder="Mô tả yêu cầu kỹ thuật, quy chuẩn áp dụng hoặc hướng dẫn chi tiết..."
+                maxLength={2000}
+                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <div className="shrink-0 flex items-center justify-end gap-2 border-t border-slate-100 bg-white px-5 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+            >
+              Quay lại
+            </button>
+            <button
+              type="submit"
+              className="rounded-lg bg-blue-600 px-4 py-2 text-xs font-medium text-white hover:bg-blue-700"
+            >
+              {template ? 'Lưu thay đổi' : 'Thêm vào danh mục'}
+            </button>
+          </div>
+        </form>
       </div>
     </div>
   );

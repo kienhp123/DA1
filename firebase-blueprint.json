@@ -114,6 +114,10 @@
           "minLength": 1,
           "maxLength": 128
         },
+        "createdByName": {
+          "type": "string",
+          "maxLength": 120
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -130,6 +134,10 @@
       "description": "Engineering task belonging to a ship design project.",
       "type": "object",
       "properties": {
+        "taskCode": {
+          "type": "string",
+          "maxLength": 40
+        },
         "title": {
           "type": "string",
           "minLength": 1,
@@ -166,6 +174,10 @@
           "minLength": 1,
           "maxLength": 128
         },
+        "createdByName": {
+          "type": "string",
+          "maxLength": 120
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -176,12 +188,67 @@
         }
       },
       "required": ["title", "projectId", "assigneeId", "priority", "status", "dueDate", "notes", "createdBy", "createdAt", "updatedAt"]
+    },
+    "UserNotificationPrefs": {
+      "title": "UserNotificationPrefs",
+      "description": "Stores per-user watermark timestamp for unread activity notifications.",
+      "type": "object",
+      "properties": {
+        "lastSeenAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["lastSeenAt", "updatedAt"]
+    },
+    "TaskTemplate": {
+      "title": "TaskTemplate",
+      "description": "Admin-managed standard task catalog entry with code ID, detailed description, and default notes.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 240
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["code", "title", "notes", "createdBy", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserAccount" },
       "description": "Authorized application accounts with role-based permissions."
+    },
+    "/users/{userId}/preferences/{prefId}": {
+      "schema": { "$ref": "#/entities/UserNotificationPrefs" },
+      "description": "Per-user notification watermark preferences."
     },
     "/members/{memberId}": {
       "schema": { "$ref": "#/entities/TeamMember" },
@@ -194,6 +261,10 @@
     "/tasks/{taskId}": {
       "schema": { "$ref": "#/entities/Task" },
       "description": "Ship design tasks linked to projects."
+    },
+    "/taskCatalog/{templateId}": {
+      "schema": { "$ref": "#/entities/TaskTemplate" },
+      "description": "Standard task catalog managed by Admin."
     }
   }
 }

@@ -789,8 +789,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       className="cursor-pointer transition-colors hover:bg-slate-50"
                     >
                       <td className="py-3 pl-5 pr-3 max-w-[340px]">
-                        <div className="font-medium text-slate-900 truncate">
-                          {task.title}
+                        <div className="flex items-center gap-1.5 font-medium text-slate-900 min-w-0">
+                          {task.taskCode && (
+                            <span className="shrink-0 rounded border border-blue-200 bg-blue-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-blue-700">
+                              {task.taskCode}
+                            </span>
+                          )}
+                          <span className="truncate">{task.title}</span>
                         </div>
                         {task.notes && (
                           <div className="text-xs text-slate-500 truncate mt-0.5">

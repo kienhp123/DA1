@@ -84,20 +84,22 @@ service cloud.firestore {
 
     function isValidProject(data) {
       return data.keys().hasAll(['name', 'description', 'startDate', 'endDate', 'managerId', 'createdBy', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['name', 'description', 'startDate', 'endDate', 'managerId', 'createdBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['name', 'description', 'startDate', 'endDate', 'managerId', 'createdBy', 'createdByName', 'createdAt', 'updatedAt']) &&
         data.name is string && data.name.size() >= 1 && data.name.size() <= 200 &&
         data.description is string && data.description.size() <= 1500 &&
         data.startDate is string && data.startDate.size() <= 20 &&
         data.endDate is string && data.endDate.size() <= 20 &&
         data.managerId is string && data.managerId.size() <= 80 &&
         data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 &&
+        (!('createdByName' in data) || (data.createdByName is string && data.createdByName.size() <= 120)) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
 
     function isValidTask(data) {
       return data.keys().hasAll(['title', 'projectId', 'assigneeId', 'priority', 'status', 'dueDate', 'notes', 'createdBy', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['title', 'projectId', 'assigneeId', 'priority', 'status', 'dueDate', 'notes', 'createdBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['taskCode', 'title', 'projectId', 'assigneeId', 'priority', 'status', 'dueDate', 'notes', 'createdBy', 'createdByName', 'createdAt', 'updatedAt']) &&
+        (!('taskCode' in data) || (data.taskCode is string && data.taskCode.size() <= 40)) &&
         data.title is string && data.title.size() >= 1 && data.title.size() <= 240 &&
         isValidId(data.projectId) &&
         data.assigneeId is string && data.assigneeId.size() <= 128 &&
@@ -106,7 +108,26 @@ service cloud.firestore {
         data.dueDate is string && data.dueDate.size() <= 20 &&
         data.notes is string && data.notes.size() <= 2000 &&
         data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 &&
+        (!('createdByName' in data) || (data.createdByName is string && data.createdByName.size() <= 120)) &&
         data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidTaskTemplate(data) {
+      return data.keys().hasAll(['code', 'title', 'notes', 'createdBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['code', 'title', 'notes', 'createdBy', 'createdAt', 'updatedAt']) &&
+        data.code is string && data.code.size() >= 1 && data.code.size() <= 40 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 240 &&
+        data.notes is string && data.notes.size() <= 2000 &&
+        data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidNotificationPrefs(data) {
+      return data.keys().hasAll(['lastSeenAt', 'updatedAt']) &&
+        data.keys().hasOnly(['lastSeenAt', 'updatedAt']) &&
+        data.lastSeenAt is timestamp &&
         data.updatedAt is timestamp;
     }
 
@@ -143,6 +164,20 @@ service cloud.firestore {
         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'role', 'active', 'updatedAt']);
 
       allow delete: if isValidId(userId) && isAdmin() && request.auth.uid != userId;
+
+      match /preferences/{prefId} {
+        allow get: if isValidId(userId) &&
+          prefId == 'notifications' &&
+          isAuthorizedUser() &&
+          request.auth.uid == userId;
+
+        allow create, update: if isValidId(userId) &&
+          prefId == 'notifications' &&
+          isAuthorizedUser() &&
+          request.auth.uid == userId &&
+          isValidNotificationPrefs(incoming()) &&
+          incoming().updatedAt == request.time;
+      }
     }
 
     // Team Members directory
@@ -212,7 +247,7 @@ service cloud.firestore {
         (
           (
             isAdmin() &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'projectId', 'assigneeId', 'priority', 'status', 'dueDate', 'notes', 'updatedAt'])
+            incoming().diff(existing()).affectedKeys().hasOnly(['taskCode', 'title', 'projectId', 'assigneeId', 'priority', 'status', 'dueDate', 'notes', 'updatedAt'])
           ) ||
           (
             isMember() &&
@@ -220,13 +255,36 @@ service cloud.firestore {
               incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) ||
               (
                 existing().status != 'Hoàn thành' &&
-                incoming().diff(existing()).affectedKeys().hasOnly(['title', 'projectId', 'assigneeId', 'priority', 'status', 'dueDate', 'notes', 'updatedAt'])
+                incoming().diff(existing()).affectedKeys().hasOnly(['taskCode', 'title', 'projectId', 'assigneeId', 'priority', 'status', 'dueDate', 'notes', 'updatedAt'])
               )
             )
           )
         );
 
       allow delete: if isValidId(taskId) && (isAdmin() || isMember());
+    }
+
+    // Admin-managed Task Catalog
+    match /taskCatalog/{templateId} {
+      allow get: if isValidId(templateId) && isAuthorizedUser();
+      allow list: if isAuthorizedUser();
+
+      allow create: if isValidId(templateId) &&
+        isValidTaskTemplate(incoming()) &&
+        isAdmin() &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isValidId(templateId) &&
+        isValidTaskTemplate(incoming()) &&
+        isAdmin() &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['code', 'title', 'notes', 'updatedAt']);
+
+      allow delete: if isValidId(templateId) && isAdmin();
     }
 
     // Connection validation probe

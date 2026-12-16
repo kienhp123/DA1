@@ -224,9 +224,12 @@ function renderMemberSectionToPdf(
   const rows = sorted.map((task, index) => {
     const projectName = projectMap.get(task.projectId)?.name || '—';
     const overdue = isTaskOverdue(task);
-    const titleWithNotes = task.notes
-      ? `${task.title}\nGhi chú: ${task.notes}`
+    const displayTitle = task.taskCode
+      ? `[${task.taskCode}] ${task.title}`
       : task.title;
+    const titleWithNotes = task.notes
+      ? `${displayTitle}\nGhi chú: ${task.notes}`
+      : displayTitle;
     const dueLabel = task.dueDate
       ? overdue
         ? `${formatDateVN(task.dueDate)}\n(Quá hạn)`

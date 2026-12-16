@@ -15,31 +15,40 @@ import {
   createMemberDoc,
   createProjectDoc,
   createTaskDoc,
+  createTaskTemplateDoc,
   createUserProfileDoc,
   deleteMemberDoc,
   deleteProjectAndTasksDoc,
   deleteTaskDoc,
+  deleteTaskTemplateDoc,
   deleteUserProfileDoc,
+  getNotificationLastSeenAt,
   getOrBootstrapUserProfile,
+  markNotificationsSeen,
   seedSampleDataIfEmpty,
   subscribeMembers,
   subscribeProjects,
+  subscribeTaskCatalog,
   subscribeTasks,
   subscribeUsers,
+  syncCatalogAndTaskCodes,
   updateMemberDoc,
   updateProjectDoc,
   updateTaskDoc,
   updateTaskStatusDoc,
+  updateTaskTemplateDoc,
   updateUserProfileDoc,
   writeWorkspaceToFirestore,
 } from './services/firestoreService';
 import {
+  ActivityNotification,
   AuthUser,
   Member,
   NavSection,
   Project,
   Task,
   TaskStatus,
+  TaskTemplate,
   TaskViewMode,
   UserRole,
 } from './types';
@@ -58,10 +67,12 @@ import {
   MemberModal,
   ProjectModal,
   TaskModal,
+  TaskTemplateModal,
 } from './components/Modals';
 import { ProjectsView } from './components/ProjectsView';
 import { ProjectWorkspaceView } from './components/ProjectWorkspaceView';
 import { Sidebar } from './components/Sidebar';
+import { TaskCatalogView } from './components/TaskCatalogView';
 import { TasksWorkspace } from './components/TasksWorkspace';
 import { TeamView } from './components/TeamView';
 import { TopBar } from './components/TopBar';
@@ -122,8 +133,10 @@ export default function App() {
   const [members, setMembers] = useState<Member[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
+  const [taskCatalog, setTaskCatalog] = useState<TaskTemplate[]>([]);
   const [loadingWorkspace, setLoadingWorkspace] = useState(true);
   const seededRef = useRef(false);
+  const catalogSyncedRef = useRef(false);
 
   // Admin accounts list state
   const [usersList, setUsersList] = useState<AuthUser[]>([]);
@@ -142,6 +155,13 @@ export default function App() {
     useState<TaskViewMode>('kanban');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [changePasswordOpen, setChangePasswordOpen] = useState(false);
+  const [notificationLastSeenAt, setNotificationLastSeenAt] = useState<string | null>(
+    null
+  );
+  const [dismissedNotificationIds, setDismissedNotificationIds] = useState<
+    string[]
+  >([]);
+  const [markingNotifications, setMarkingNotifications] = useState(false);
 
   // Modal states
   const [taskModalState, setTaskModalState] = useState<{
@@ -149,7 +169,15 @@ export default function App() {
     task: Task | null;
     defaultProjectId?: string;
     defaultStatus?: TaskStatus;
+    defaultTaskCode?: string;
+    defaultTitle?: string;
+    defaultNotes?: string;
   }>({ open: false, task: null });
+
+  const [templateModalState, setTemplateModalState] = useState<{
+    open: boolean;
+    template: TaskTemplate | null;
+  }>({ open: false, template: null });
 
   const [projectModalState, setProjectModalState] = useState<{
     open: boolean;
@@ -196,11 +224,13 @@ export default function App() {
     setFirebaseUser(user);
     if (!user) {
       seededRef.current = false;
+      catalogSyncedRef.current = false;
       setCurrentUser(null);
       setUsersList([]);
       setMembers([]);
       setProjects([]);
       setTasks([]);
+      setTaskCatalog([]);
       setAuthStatus('signed_out');
       return;
     }
@@ -263,7 +293,7 @@ export default function App() {
 
     if (currentUser.role === 'admin' && !seededRef.current) {
       seededRef.current = true;
-      seedSampleDataIfEmpty(currentUser.id).catch((err) => {
+      seedSampleDataIfEmpty(currentUser.id, currentUser.name).catch((err) => {
         if (!cancelled) {
           showToast(
             extractErrorMessage(err, 'Không thể khởi tạo dữ liệu mẫu.'),
@@ -272,6 +302,25 @@ export default function App() {
         }
       });
     }
+
+    try {
+      const rawDismissed = window.localStorage.getItem(
+        `hg_dismissed_notifs_${currentUser.id}`
+      );
+      setDismissedNotificationIds(rawDismissed ? JSON.parse(rawDismissed) : []);
+    } catch {
+      setDismissedNotificationIds([]);
+    }
+
+    getNotificationLastSeenAt(currentUser.id)
+      .then((seenAt) => {
+        if (!cancelled) {
+          setNotificationLastSeenAt(seenAt);
+        }
+      })
+      .catch(() => {
+        // Fallback silently to profile.createdAt if preferences doc cannot be read
+      });
 
     const unsubMembers = subscribeMembers(
       (list) => {
@@ -303,6 +352,15 @@ export default function App() {
       (err) => !cancelled && setFatalError(err)
     );
 
+    const unsubCatalog = subscribeTaskCatalog(
+      (list) => {
+        if (!cancelled) {
+          setTaskCatalog(list);
+        }
+      },
+      (err) => !cancelled && setFatalError(err)
+    );
+
     let unsubUsers: (() => void) | null = null;
     if (currentUser.role === 'admin') {
       setLoadingUsers(true);
@@ -322,9 +380,58 @@ export default function App() {
       unsubMembers();
       unsubProjects();
       unsubTasks();
+      unsubCatalog();
       if (unsubUsers) unsubUsers();
     };
   }, [authStatus, currentUser, showToast]);
+
+  // Automatically backfill logical task IDs & initial catalog for Admins once tasks finish loading
+  useEffect(() => {
+    if (
+      authStatus !== 'ready' ||
+      !currentUser ||
+      currentUser.role !== 'admin' ||
+      loadingWorkspace ||
+      catalogSyncedRef.current
+    ) {
+      return;
+    }
+
+    const missingCount = tasks.filter((t) => !t.taskCode?.trim()).length;
+    if (missingCount === 0 && taskCatalog.length > 0) {
+      catalogSyncedRef.current = true;
+      return;
+    }
+
+    catalogSyncedRef.current = true;
+    syncCatalogAndTaskCodes(currentUser.id, tasks)
+      .then(({ updatedTasks, seededCatalog }) => {
+        if (updatedTasks > 0) {
+          showToast(
+            `Đã tự động xếp mã ID hợp lý cho ${updatedTasks} công việc hiện có.`
+          );
+        } else if (seededCatalog > 0) {
+          showToast(`Đã khởi tạo ${seededCatalog} mã công việc trong danh mục.`);
+        }
+      })
+      .catch((err) => {
+        catalogSyncedRef.current = false;
+        showToast(
+          extractErrorMessage(
+            err,
+            'Không thể tự động xếp mã công việc.'
+          ),
+          'error'
+        );
+      });
+  }, [
+    authStatus,
+    currentUser,
+    loadingWorkspace,
+    tasks,
+    taskCatalog.length,
+    showToast,
+  ]);
 
   const selectedProject = useMemo(
     () =>
@@ -333,6 +440,94 @@ export default function App() {
         : null,
     [projects, selectedProjectId]
   );
+
+  const activityNotifications = useMemo((): ActivityNotification[] => {
+    if (!currentUser) return [];
+
+    const baselineIso = notificationLastSeenAt || currentUser.createdAt;
+    const baselineMs = baselineIso ? new Date(baselineIso).getTime() : 0;
+    const thirtyDaysAgoMs = Date.now() - 30 * 24 * 60 * 60 * 1000;
+    const dismissedSet = new Set(dismissedNotificationIds);
+
+    const userMap = new Map<string, string>();
+    usersList.forEach((u) => userMap.set(u.id, u.name));
+
+    const projectMap = new Map<string, Project>();
+    projects.forEach((p) => projectMap.set(p.id, p));
+
+    const items: ActivityNotification[] = [];
+
+    projects.forEach((proj) => {
+      if (!proj.createdBy || proj.createdBy === currentUser.id) return;
+      if (!proj.createdAt) return;
+      const createdMs = new Date(proj.createdAt).getTime();
+      if (Number.isNaN(createdMs)) return;
+
+      const notifId = `proj:${proj.id}`;
+      const unread = createdMs > baselineMs && !dismissedSet.has(notifId);
+      if (!unread && createdMs < thirtyDaysAgoMs) return;
+
+      const actorName =
+        proj.createdByName ||
+        userMap.get(proj.createdBy) ||
+        'Thành viên khác';
+
+      items.push({
+        id: notifId,
+        kind: 'project',
+        targetId: proj.id,
+        projectId: proj.id,
+        title: proj.name,
+        subtitle: `Hạn dự án: ${proj.endDate || 'Chưa đặt'}`,
+        actorName,
+        createdAt: proj.createdAt,
+        unread,
+      });
+    });
+
+    tasks.forEach((task) => {
+      if (!task.createdBy || task.createdBy === currentUser.id) return;
+      if (!task.createdAt) return;
+      const createdMs = new Date(task.createdAt).getTime();
+      if (Number.isNaN(createdMs)) return;
+
+      const notifId = `task:${task.id}`;
+      const unread = createdMs > baselineMs && !dismissedSet.has(notifId);
+      if (!unread && createdMs < thirtyDaysAgoMs) return;
+
+      const actorName =
+        task.createdByName ||
+        userMap.get(task.createdBy) ||
+        'Thành viên khác';
+      const parentProj = projectMap.get(task.projectId);
+
+      items.push({
+        id: notifId,
+        kind: 'task',
+        targetId: task.id,
+        projectId: task.projectId,
+        title: task.title,
+        subtitle: parentProj ? `Dự án: ${parentProj.name}` : 'Công việc mới',
+        actorName,
+        createdAt: task.createdAt,
+        unread,
+      });
+    });
+
+    return items
+      .sort(
+        (a, b) =>
+          new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+      )
+      .slice(0, 25);
+  }, [
+    currentUser,
+    notificationLastSeenAt,
+    dismissedNotificationIds,
+    usersList,
+    projects,
+    tasks,
+  ]);
 
   if (fatalError) {
     throw fatalError;
@@ -385,7 +580,7 @@ export default function App() {
     section: NavSection,
     projectId: string | null = null
   ) => {
-    if (section === 'accounts' && !isAdmin) return;
+    if ((section === 'accounts' || section === 'catalog') && !isAdmin) return;
     setActiveSection(section);
     setSelectedProjectId(projectId);
     if (section !== 'tasks') {
@@ -437,7 +632,9 @@ export default function App() {
 
   const handlePrimaryAction = () => {
     if (!canEditWork) return;
-    if (activeSection === 'projects' && !selectedProjectId) {
+    if (activeSection === 'catalog' && isAdmin) {
+      setTemplateModalState({ open: true, template: null });
+    } else if (activeSection === 'projects' && !selectedProjectId) {
       setProjectModalState({ open: true, project: null });
     } else if (activeSection === 'team' && isAdmin) {
       setMemberModalState({ open: true, member: null });
@@ -476,7 +673,7 @@ export default function App() {
         await updateTaskDoc(existingId, payload);
         showToast('Đã cập nhật thông tin công việc.');
       } else {
-        await createTaskDoc(currentUser.id, payload);
+        await createTaskDoc(currentUser.id, payload, currentUser.name);
         showToast('Đã tạo công việc mới.');
       }
       setTaskModalState({ open: false, task: null });
@@ -510,6 +707,85 @@ export default function App() {
     });
   };
 
+  /* --------------------------- Task Catalog CRUD --------------------------- */
+  const handleSaveTaskTemplate = async (
+    payload: Omit<TaskTemplate, 'id' | 'createdAt'>,
+    existingId?: string
+  ) => {
+    if (!isAdmin) return;
+    try {
+      if (existingId) {
+        await updateTaskTemplateDoc(existingId, payload);
+        showToast(`Đã cập nhật mã công việc ${payload.code}.`);
+      } else {
+        await createTaskTemplateDoc(currentUser.id, payload);
+        showToast(`Đã thêm mã công việc ${payload.code} vào danh mục.`);
+      }
+      setTemplateModalState({ open: false, template: null });
+    } catch (err) {
+      showToast(
+        extractErrorMessage(err, 'Không thể lưu mã công việc vào danh mục.'),
+        'error'
+      );
+    }
+  };
+
+  const handleRequestDeleteTaskTemplate = (template: TaskTemplate) => {
+    if (!isAdmin) return;
+    setConfirmState({
+      open: true,
+      title: 'Xóa mã công việc khỏi danh mục?',
+      description: `Bạn có chắc muốn xóa mã "${template.code} — ${template.title}" khỏi danh mục? Các công việc đã giao trước đó vẫn được giữ nguyên.`,
+      confirmLabel: 'Xóa khỏi danh mục',
+      tone: 'danger',
+      onConfirm: async () => {
+        try {
+          await deleteTaskTemplateDoc(template.id);
+          setConfirmState((s) => ({ ...s, open: false }));
+          showToast(`Đã xóa mã công việc ${template.code}.`);
+        } catch (err) {
+          setConfirmState((s) => ({ ...s, open: false }));
+          showToast(
+            extractErrorMessage(err, 'Không thể xóa mã công việc.'),
+            'error'
+          );
+        }
+      },
+    });
+  };
+
+  const handleBackfillTaskCodes = async () => {
+    if (!isAdmin) return;
+    try {
+      const { updatedTasks, seededCatalog } = await syncCatalogAndTaskCodes(
+        currentUser.id,
+        tasks
+      );
+      if (updatedTasks > 0 || seededCatalog > 0) {
+        showToast(
+          `Đã xếp mã ID cho ${updatedTasks} công việc và đồng bộ ${seededCatalog} mục danh mục.`
+        );
+      } else {
+        showToast('Tất cả công việc hiện tại đều đã có mã ID.');
+      }
+    } catch (err) {
+      showToast(
+        extractErrorMessage(err, 'Không thể xếp mã cho công việc hiện tại.'),
+        'error'
+      );
+    }
+  };
+
+  const handleAssignFromTemplate = (template: TaskTemplate) => {
+    setTaskModalState({
+      open: true,
+      task: null,
+      defaultTaskCode: template.code,
+      defaultTitle: template.title,
+      defaultNotes: template.notes,
+    });
+  };
+
   /* ------------------------------ Project CRUD ----------------------------- */
   const handleSaveProject = async (
     payload: Omit<Project, 'id'>,
@@ -521,7 +797,7 @@ export default function App() {
         await updateProjectDoc(existingId, payload);
         showToast('Đã cập nhật thông tin dự án.');
       } else {
-        await createProjectDoc(currentUser.id, payload);
+        await createProjectDoc(currentUser.id, payload, currentUser.name);
         showToast('Đã tạo dự án mới.');
       }
       setProjectModalState({ open: false, project: null });
@@ -760,7 +1036,12 @@ export default function App() {
         showToast(result.error || 'Tệp JSON không hợp lệ.', 'error');
         return;
       }
-      await writeWorkspaceToFirestore(currentUser.id, result.data, true);
+      await writeWorkspaceToFirestore(
+        currentUser.id,
+        result.data,
+        true,
+        currentUser.name
+      );
       setSelectedProjectId(null);
       showToast(
         `Đã nhập và đồng bộ ${result.data.projects.length} dự án, ${result.data.tasks.length} công việc.`
@@ -787,7 +1068,12 @@ export default function App() {
       tone: 'primary',
       onConfirm: async () => {
         try {
-          await writeWorkspaceToFirestore(currentUser.id, SAMPLE_DATA, true);
+          await writeWorkspaceToFirestore(
+            currentUser.id,
+            SAMPLE_DATA,
+            true,
+            currentUser.name
+          );
           setSelectedProjectId(null);
           setConfirmState((s) => ({ ...s, open: false }));
           showToast('Đã khôi phục dữ liệu mẫu cho toàn hệ thống.');
@@ -825,6 +1111,63 @@ export default function App() {
           userRole={currentUser.role}
           activeSection={activeSection}
           selectedProject={selectedProject}
+          notifications={activityNotifications}
+          notificationLastSeenAt={notificationLastSeenAt}
+          markingNotifications={markingNotifications}
+          onSelectNotification={(item) => {
+            if (item.unread) {
+              setDismissedNotificationIds((prev) => {
+                if (prev.includes(item.id)) return prev;
+                const next = [...prev, item.id];
+                try {
+                  window.localStorage.setItem(
+                    `hg_dismissed_notifs_${currentUser.id}`,
+                    JSON.stringify(next)
+                  );
+                } catch {
+                  // Ignore storage quota errors
+                }
+                return next;
+              });
+            }
+
+            if (item.kind === 'project') {
+              handleOpenProject(item.projectId);
+            } else {
+              const targetTask = tasks.find((t) => t.id === item.targetId);
+              if (targetTask) {
+                setTaskModalState({ open: true, task: targetTask });
+              } else {
+                handleOpenProject(item.projectId);
+              }
+            }
+          }}
+          onMarkAllNotificationsRead={async () => {
+            if (markingNotifications) return;
+            setMarkingNotifications(true);
+            try {
+              const seenIso = await markNotificationsSeen(currentUser.id);
+              setNotificationLastSeenAt(seenIso);
+              setDismissedNotificationIds([]);
+              try {
+                window.localStorage.removeItem(
+                  `hg_dismissed_notifs_${currentUser.id}`
+                );
+              } catch {
+                // Ignore storage errors
+              }
+            } catch (err) {
+              showToast(
+                extractErrorMessage(
+                  err,
+                  'Không thể cập nhật trạng thái đã đọc thông báo.'
+                ),
+                'error'
+              );
+            } finally {
+              setMarkingNotifications(false);
+            }
+          }}
           onOpenMobileMenu={() => setMobileMenuOpen(true)}
           onNavigate={handleNavigate}
           onPrimaryAction={handlePrimaryAction}
@@ -954,6 +1297,24 @@ export default function App() {
               />
             )}
 
+            {activeSection === 'catalog' && isAdmin && (
+              <TaskCatalogView
+                templates={taskCatalog}
+                tasksMissingCodeCount={
+                  tasks.filter((t) => !t.taskCode?.trim()).length
+                }
+                onCreateTemplate={() =>
+                  setTemplateModalState({ open: true, template: null })
+                }
+                onEditTemplate={(template) =>
+                  setTemplateModalState({ open: true, template })
+                }
+                onDeleteTemplate={handleRequestDeleteTaskTemplate}
+                onAssignFromTemplate={handleAssignFromTemplate}
+                onBackfillTaskCodes={handleBackfillTaskCodes}
+              />
+            )}
+
             {activeSection === 'accounts' && isAdmin && (
               <AccountsView
                 users={usersList}
@@ -975,12 +1336,29 @@ export default function App() {
         task={taskModalState.task}
         projects={projects}
         members={members}
+        taskTemplates={taskCatalog}
         defaultProjectId={taskModalState.defaultProjectId}
         defaultStatus={taskModalState.defaultStatus}
+        defaultTaskCode={taskModalState.defaultTaskCode}
+        defaultTitle={taskModalState.defaultTitle}
+        defaultNotes={taskModalState.defaultNotes}
         readOnly={!canEditWork}
+        isAdmin={isAdmin}
+        onOpenCatalog={() => {
+          setTaskModalState({ open: false, task: null });
+          handleNavigate('catalog');
+        }}
         onClose={() => setTaskModalState({ open: false, task: null })}
         onSave={handleSaveTask}
         onDelete={handleRequestDeleteTask}
+      />
+
+      <TaskTemplateModal
+        open={templateModalState.open}
+        template={templateModalState.template}
+        existingCodes={taskCatalog.map((t) => t.code)}
+        onClose={() => setTemplateModalState({ open: false, template: null })}
+        onSave={handleSaveTaskTemplate}
       />
 
       <ProjectModal

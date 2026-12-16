@@ -28,10 +28,14 @@ export interface Project {
   startDate: string; // YYYY-MM-DD
   endDate: string;   // YYYY-MM-DD
   managerId: string;
+  createdBy?: string;
+  createdByName?: string;
+  createdAt?: string;
 }
 
 export interface Task {
   id: string;
+  taskCode?: string;
   title: string;
   projectId: string;
   assigneeId: string;
@@ -39,6 +43,29 @@ export interface Task {
   status: TaskStatus;
   dueDate: string; // YYYY-MM-DD
   notes: string;
+  createdBy?: string;
+  createdByName?: string;
+  createdAt?: string;
+}
+
+export interface TaskTemplate {
+  id: string;
+  code: string;
+  title: string;
+  notes: string;
+  createdAt?: string;
+}
+
+export interface ActivityNotification {
+  id: string;
+  kind: 'project' | 'task';
+  targetId: string;
+  projectId: string;
+  title: string;
+  subtitle: string;
+  actorName: string;
+  createdAt: string;
+  unread: boolean;
 }
 
 export interface WorkspaceData {
@@ -47,7 +74,13 @@ export interface WorkspaceData {
   tasks: Task[];
 }
 
-export type NavSection = 'overview' | 'tasks' | 'projects' | 'team' | 'accounts';
+export type NavSection =
+  | 'overview'
+  | 'tasks'
+  | 'projects'
+  | 'team'
+  | 'catalog'
+  | 'accounts';
 
 export type TaskViewMode = 'kanban' | 'matrix';
 
