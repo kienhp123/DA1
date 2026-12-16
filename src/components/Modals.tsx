@@ -635,65 +635,63 @@ export const TaskModal: React.FC<TaskModalProps> = ({
               </div>
             </div>
 
-            {(status === 'Chờ duyệt' || dossierPath.trim() !== '') && (
-              <div
-                className={`rounded-xl border p-3.5 space-y-2 ${
-                  status === 'Chờ duyệt' && !dossierPath.trim()
-                    ? 'border-amber-300 bg-amber-50/70'
-                    : 'border-slate-200 bg-slate-50/70'
-                }`}
-              >
-                {status === 'Chờ duyệt' && !dossierPath.trim() && (
-                  <div className="flex items-start gap-2 text-xs font-medium text-amber-900">
-                    <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600 mt-0.5" />
-                    <span>
-                      Công việc đang ở trạng thái <strong>Chờ duyệt</strong> — vui lòng nhập đường dẫn tới thư mục hoặc file hồ sơ để phục vụ kiểm tra và phê duyệt.
-                    </span>
+            <div
+              className={
+                status === 'Chờ duyệt' && !dossierPath.trim()
+                  ? 'rounded-xl border border-amber-300 bg-amber-50/70 p-3.5 space-y-2'
+                  : 'space-y-1.5'
+              }
+            >
+              {status === 'Chờ duyệt' && !dossierPath.trim() && (
+                <div className="flex items-start gap-2 text-xs font-medium text-amber-900">
+                  <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600 mt-0.5" />
+                  <span>
+                    Công việc đang ở trạng thái <strong>Chờ duyệt</strong> — vui lòng nhập đường dẫn tới thư mục hoặc file hồ sơ để phục vụ kiểm tra và phê duyệt.
+                  </span>
+                </div>
+              )}
+
+              <div className="flex items-center justify-between gap-2">
+                <label className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700">
+                  <FolderOpen className="h-3.5 w-3.5 text-slate-500" />
+                  <span>Đường dẫn thư mục / file hồ sơ</span>
+                </label>
+                {dossierPath.trim() && (
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleCopyDossierPath}
+                      className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-600 hover:text-slate-900"
+                    >
+                      <Copy className="h-3 w-3" />
+                      <span>{copiedPath ? 'Đã chép' : 'Sao chép'}</span>
+                    </button>
+                    {/^https?:\/\//i.test(dossierPath.trim()) && (
+                      <a
+                        href={dossierPath.trim()}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 text-[11px] font-medium text-blue-600 hover:text-blue-700"
+                      >
+                        <ExternalLink className="h-3 w-3" />
+                        <span>Mở liên kết</span>
+                      </a>
+                    )}
                   </div>
                 )}
-
-                <div className="flex items-center justify-between gap-2">
-                  <label className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700">
-                    <FolderOpen className="h-3.5 w-3.5 text-slate-500" />
-                    <span>Đường dẫn thư mục / file hồ sơ</span>
-                  </label>
-                  {dossierPath.trim() && (
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={handleCopyDossierPath}
-                        className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-600 hover:text-slate-900"
-                      >
-                        <Copy className="h-3 w-3" />
-                        <span>{copiedPath ? 'Đã chép' : 'Sao chép'}</span>
-                      </button>
-                      {/^https?:\/\//i.test(dossierPath.trim()) && (
-                        <a
-                          href={dossierPath.trim()}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 text-[11px] font-medium text-blue-600 hover:text-blue-700"
-                        >
-                          <ExternalLink className="h-3 w-3" />
-                          <span>Mở liên kết</span>
-                        </a>
-                      )}
-                    </div>
-                  )}
-                </div>
-
-                <input
-                  ref={dossierPathInputRef}
-                  type="text"
-                  value={dossierPath}
-                  disabled={fieldsDisabled}
-                  onChange={(e) => setDossierPath(e.target.value)}
-                  placeholder="VD: \\Server\HoSo\HG-320\BanVe hoặc https://drive.google.com/..."
-                  maxLength={500}
-                  className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 font-mono text-xs text-slate-900 placeholder:font-sans placeholder:text-slate-400 disabled:bg-slate-50 disabled:text-slate-900 focus:border-blue-600 focus:outline-none"
-                />
               </div>
-            )}
+
+              <input
+                ref={dossierPathInputRef}
+                type="text"
+                value={dossierPath}
+                disabled={fieldsDisabled}
+                onChange={(e) => setDossierPath(e.target.value)}
+                placeholder="VD: \\Server\HoSo\HG-320\BanVe hoặc https://drive.google.com/..."
+                maxLength={500}
+                className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 font-mono text-xs text-slate-900 placeholder:font-sans placeholder:text-slate-400 disabled:bg-slate-50 disabled:text-slate-900 focus:border-blue-600 focus:outline-none"
+              />
+            </div>
 
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1.5">
