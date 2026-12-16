@@ -27,7 +27,7 @@ const SECTION_LABELS: Record<NavSection, string> = {
   tasks: 'Quản lý công việc',
   projects: 'Danh sách dự án',
   team: 'Nhân sự',
-  catalog: 'Danh mục mã việc',
+  catalog: 'Danh mục công việc',
   accounts: 'Tài khoản truy cập',
 };
 
@@ -48,7 +48,6 @@ export const TopBar: React.FC<TopBarProps> = ({
     userRole === 'admin' ||
     (userRole === 'member' &&
       activeSection !== 'team' &&
-      activeSection !== 'catalog' &&
       activeSection !== 'accounts');
 
   const primaryActionLabel =

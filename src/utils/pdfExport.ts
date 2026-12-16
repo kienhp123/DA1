@@ -238,6 +238,7 @@ function renderMemberSectionToPdf(
 
     return [
       String(index + 1),
+      task.dossierCode || '—',
       titleWithNotes,
       projectName,
       task.priority,
@@ -249,7 +250,7 @@ function renderMemberSectionToPdf(
   autoTable(doc, {
     startY: tableStartY,
     margin: { left: margin, right: margin, bottom: 20 },
-    head: [['STT', 'Nội dung công việc & Ghi chú', 'Dự án', 'Ưu tiên', 'Trạng thái', 'Hạn chót']],
+    head: [['STT', 'Mã hồ sơ', 'Nội dung công việc & Ghi chú', 'Dự án', 'Ưu tiên', 'Trạng thái', 'Hạn chót']],
     body: rows,
     theme: 'grid',
     styles: {
@@ -276,26 +277,27 @@ function renderMemberSectionToPdf(
       fillColor: [250, 252, 255],
     },
     columnStyles: {
-      0: { cellWidth: 10, halign: 'center' },
-      1: { cellWidth: 64 },
-      2: { cellWidth: 42 },
-      3: { cellWidth: 19, halign: 'center' },
-      4: { cellWidth: 25, halign: 'center' },
-      5: { cellWidth: 22, halign: 'center' },
+      0: { cellWidth: 9, halign: 'center' },
+      1: { cellWidth: 22 },
+      2: { cellWidth: 54 },
+      3: { cellWidth: 34 },
+      4: { cellWidth: 18, halign: 'center' },
+      5: { cellWidth: 23, halign: 'center' },
+      6: { cellWidth: 22, halign: 'center' },
     },
     didParseCell: (data) => {
       if (data.section !== 'body') return;
       const task = sorted[data.row.index];
       if (!task) return;
 
-      if (data.column.index === 5 && isTaskOverdue(task)) {
+      if (data.column.index === 6 && isTaskOverdue(task)) {
         data.cell.styles.textColor = [190, 18, 60];
         data.cell.styles.fontStyle = 'bold';
       }
-      if (data.column.index === 4 && task.status === 'Hoàn thành') {
+      if (data.column.index === 5 && task.status === 'Hoàn thành') {
         data.cell.styles.textColor = [4, 120, 87];
       }
-      if (data.column.index === 3 && task.priority === 'Cao') {
+      if (data.column.index === 4 && task.priority === 'Cao') {
         data.cell.styles.textColor = [190, 18, 60];
         data.cell.styles.fontStyle = 'bold';
       }

@@ -12,6 +12,8 @@ import { AlertCircle, CheckCircle2, X } from 'lucide-react';
 import { SAMPLE_DATA } from './sampleData';
 import { auth, withSecondaryAuth } from './firebase';
 import {
+  applyMasterTemplatesToProject,
+  bootstrapMasterTemplatesIfEmpty,
   createMemberDoc,
   createProjectDoc,
   createTaskDoc,
@@ -39,6 +41,7 @@ import {
   updateTaskTemplateDoc,
   updateUserProfileDoc,
   writeWorkspaceToFirestore,
+  type CreateProjectTemplateOption,
 } from './services/firestoreService';
 import {
   ActivityNotification,
@@ -57,6 +60,8 @@ import {
   getTodayISO,
   isTaskCodeMatchingProject,
   MEMBER_COLORS,
+  sortProjectsOverdueAndRecency,
+  sortTasksOverdueAndRecency,
   validateWorkspaceImport,
 } from './utils/formatters';
 import { AccountsView } from './components/AccountsView';
@@ -64,6 +69,7 @@ import { AuthGate, type AuthGateStatus } from './components/AuthGate';
 import { ChangePasswordModal } from './components/ChangePasswordModal';
 import { DashboardView } from './components/DashboardView';
 import {
+  ApplyTemplatesModal,
   ConfirmModal,
   MemberModal,
   ProjectModal,
@@ -138,6 +144,7 @@ export default function App() {
   const [loadingWorkspace, setLoadingWorkspace] = useState(true);
   const seededRef = useRef(false);
   const catalogSyncedRef = useRef(false);
+  const masterBootstrappedRef = useRef(false);
 
   // Admin accounts list state
   const [usersList, setUsersList] = useState<AuthUser[]>([]);
@@ -171,6 +178,7 @@ export default function App() {
     defaultProjectId?: string;
     defaultStatus?: TaskStatus;
     defaultTaskCode?: string;
+    defaultDossierCode?: string;
     defaultTitle?: string;
     defaultNotes?: string;
   }>({ open: false, task: null });
@@ -180,6 +188,11 @@ export default function App() {
     template: TaskTemplate | null;
     defaultProjectId?: string;
   }>({ open: false, template: null });
+
+  const [applyTemplatesModalState, setApplyTemplatesModalState] = useState<{
+    open: boolean;
+    targetProject: Project | null;
+  }>({ open: false, targetProject: null });
 
   const [projectModalState, setProjectModalState] = useState<{
     open: boolean;
@@ -227,6 +240,7 @@ export default function App() {
     if (!user) {
       seededRef.current = false;
       catalogSyncedRef.current = false;
+      masterBootstrappedRef.current = false;
       setCurrentUser(null);
       setUsersList([]);
       setMembers([]);
@@ -398,15 +412,37 @@ export default function App() {
     };
   }, [authStatus, currentUser, showToast]);
 
-  // Automatically normalize project codes and project-prefixed task IDs for Admins once workspace loads
+  const masterTemplates = useMemo(
+    () =>
+      taskCatalog
+        .filter((c) => !c.projectId || c.projectId.trim() === '')
+        .sort((a, b) => a.code.localeCompare(b.code, 'vi', { numeric: true })),
+    [taskCatalog]
+  );
+
+  const projectCatalogTemplates = useMemo(
+    () =>
+      taskCatalog.filter((c) => Boolean(c.projectId && c.projectId.trim() !== '')),
+    [taskCatalog]
+  );
+
+  // Automatically normalize project codes, project-prefixed task IDs, and bootstrap default master templates for Admins
   useEffect(() => {
     if (
       authStatus !== 'ready' ||
       !currentUser ||
       currentUser.role !== 'admin' ||
-      loadingWorkspace ||
-      catalogSyncedRef.current
+      loadingWorkspace
     ) {
+      return;
+    }
+
+    if (!masterBootstrappedRef.current && masterTemplates.length === 0) {
+      masterBootstrappedRef.current = true;
+      bootstrapMasterTemplatesIfEmpty(currentUser.id).catch(() => {});
+    }
+
+    if (catalogSyncedRef.current) {
       return;
     }
 
@@ -419,18 +455,17 @@ export default function App() {
     const mismatchTasks = tasks.filter(
       (t) => !isTaskCodeMatchingProject(t.taskCode, projCodeMap.get(t.projectId))
     ).length;
-    const mismatchCatalog = taskCatalog.filter(
+    const mismatchCatalog = projectCatalogTemplates.filter(
       (c) =>
-        !c.projectId ||
-        !projCodeMap.has(c.projectId) ||
-        !isTaskCodeMatchingProject(c.code, projCodeMap.get(c.projectId))
+        !projCodeMap.has(c.projectId || '') ||
+        !isTaskCodeMatchingProject(c.code, projCodeMap.get(c.projectId || ''))
     ).length;
 
     if (
       missingProjCodes === 0 &&
       mismatchTasks === 0 &&
       mismatchCatalog === 0 &&
-      taskCatalog.length > 0
+      projectCatalogTemplates.length > 0
     ) {
       catalogSyncedRef.current = true;
       return;
@@ -461,9 +496,20 @@ export default function App() {
     loadingWorkspace,
     projects,
     tasks,
-    taskCatalog,
+    masterTemplates,
+    projectCatalogTemplates,
     showToast,
   ]);
+
+  const sortedProjects = useMemo(
+    () => sortProjectsOverdueAndRecency(projects, tasks),
+    [projects, tasks]
+  );
+
+  const sortedTasks = useMemo(
+    () => sortTasksOverdueAndRecency(tasks),
+    [tasks]
+  );
 
   const selectedProject = useMemo(
     () =>
@@ -612,7 +658,8 @@ export default function App() {
     section: NavSection,
     projectId: string | null = null
   ) => {
-    if ((section === 'accounts' || section === 'catalog') && !isAdmin) return;
+    if (section === 'accounts' && !isAdmin) return;
+    if (section === 'catalog' && !canEditWork) return;
     setActiveSection(section);
     setSelectedProjectId(projectId);
     if (section !== 'tasks') {
@@ -664,8 +711,12 @@ export default function App() {
 
   const handlePrimaryAction = () => {
     if (!canEditWork) return;
-    if (activeSection === 'catalog' && isAdmin) {
-      setTemplateModalState({ open: true, template: null });
+    if (activeSection === 'catalog') {
+      setTemplateModalState({
+        open: true,
+        template: null,
+        defaultProjectId: isAdmin ? '' : projects[0]?.id || '',
+      });
     } else if (activeSection === 'projects' && !selectedProjectId) {
       setProjectModalState({ open: true, project: null });
     } else if (activeSection === 'team' && isAdmin) {
@@ -744,7 +795,8 @@ export default function App() {
     payload: Omit<TaskTemplate, 'id' | 'createdAt'>,
     existingId?: string
   ) => {
-    if (!isAdmin) return;
+    if (!canEditWork) return;
+    if (!isAdmin && !payload.projectId) return;
     try {
       if (existingId) {
         await updateTaskTemplateDoc(existingId, payload);
@@ -763,7 +815,8 @@ export default function App() {
   };
 
   const handleRequestDeleteTaskTemplate = (template: TaskTemplate) => {
-    if (!isAdmin) return;
+    if (!canEditWork) return;
+    if (!isAdmin && !template.projectId) return;
     setConfirmState({
       open: true,
       title: 'Xóa mã công việc khỏi danh mục?',
@@ -784,6 +837,53 @@ export default function App() {
         }
       },
     });
+  };
+
+  const handleBootstrapMasterDefaults = async () => {
+    if (!isAdmin) return;
+    try {
+      const count = await bootstrapMasterTemplatesIfEmpty(currentUser.id);
+      if (count > 0) {
+        showToast(`Đã nạp thành công ${count} công việc mẫu đóng tàu chuẩn.`);
+      } else {
+        showToast('Danh mục công việc mẫu dùng chung đã có dữ liệu.');
+      }
+    } catch (err) {
+      showToast(extractErrorMessage(err, 'Không thể nạp dữ liệu mẫu.'), 'error');
+    }
+  };
+
+  const handleApplyTemplatesToExistingProject = async (
+    project: Project,
+    selectedTemplates: CreateProjectTemplateOption[],
+    createInitialTasks: boolean
+  ) => {
+    if (!canEditWork) return;
+    try {
+      const existingProjTemplates = projectCatalogTemplates.filter(
+        (t) => t.projectId === project.id
+      );
+      const existingProjTasks = tasks.filter((t) => t.projectId === project.id);
+      const count = await applyMasterTemplatesToProject(
+        currentUser.id,
+        project,
+        selectedTemplates,
+        existingProjTemplates,
+        existingProjTasks,
+        createInitialTasks,
+        currentUser.name
+      );
+      showToast(
+        `Đã gán ${count} công việc mẫu vào dự án [${project.code || project.name}]${
+          createInitialTasks ? ' và tạo đầu việc tương ứng' : ''
+        }.`
+      );
+    } catch (err) {
+      showToast(
+        extractErrorMessage(err, 'Không thể gán công việc mẫu vào dự án.'),
+        'error'
+      );
+    }
   };
 
   const handleBackfillTaskCodes = async () => {
@@ -812,6 +912,7 @@ export default function App() {
       task: null,
       defaultProjectId: template.projectId || undefined,
       defaultTaskCode: template.code,
+      defaultDossierCode: template.dossierCode,
       defaultTitle: template.title,
       defaultNotes: template.notes,
     });
@@ -820,7 +921,11 @@ export default function App() {
   /* ------------------------------ Project CRUD ----------------------------- */
   const handleSaveProject = async (
     payload: Omit<Project, 'id'>,
-    existingId?: string
+    existingId?: string,
+    templateOptions?: {
+      templates: CreateProjectTemplateOption[];
+      createInitialTasks: boolean;
+    }
   ) => {
     if (!canEditWork) return;
     try {
@@ -828,8 +933,20 @@ export default function App() {
         await updateProjectDoc(existingId, payload);
         showToast('Đã cập nhật thông tin dự án.');
       } else {
-        await createProjectDoc(currentUser.id, payload, currentUser.name);
-        showToast('Đã tạo dự án mới.');
+        await createProjectDoc(
+          currentUser.id,
+          payload,
+          currentUser.name,
+          templateOptions
+        );
+        const tplCount = templateOptions?.templates?.length || 0;
+        if (tplCount > 0) {
+          showToast(
+            `Đã tạo dự án [${payload.code}] với ${tplCount} đầu việc mẫu theo mã dự án.`
+          );
+        } else {
+          showToast('Đã tạo dự án mới.');
+        }
       }
       setProjectModalState({ open: false, project: null });
     } catch (err) {
@@ -1125,8 +1242,8 @@ export default function App() {
         currentUser={currentUser}
         activeSection={activeSection}
         selectedProjectId={selectedProjectId}
-        projects={projects}
-        tasks={tasks}
+        projects={sortedProjects}
+        tasks={sortedTasks}
         mobileOpen={mobileMenuOpen}
         onCloseMobile={() => setMobileMenuOpen(false)}
         onNavigate={handleNavigate}
@@ -1214,9 +1331,9 @@ export default function App() {
 
             {activeSection === 'overview' && (
               <DashboardView
-                projects={projects}
+                projects={sortedProjects}
                 members={members}
-                tasks={tasks}
+                tasks={sortedTasks}
                 readOnly={!canEditWork}
                 onChangeTaskStatus={handleChangeTaskStatus}
                 onEditTask={(task) => setTaskModalState({ open: true, task })}
@@ -1243,8 +1360,8 @@ export default function App() {
 
                 <TasksWorkspace
                   key={`global-tasks-${tasksInitialMemberFilter}-${tasksInitialStatusFilter}-${tasksInitialMonthFilter}-${tasksInitialViewMode}`}
-                  tasks={tasks}
-                  projects={projects}
+                  tasks={sortedTasks}
+                  projects={sortedProjects}
                   members={members}
                   initialAssigneeFilter={tasksInitialMemberFilter}
                   initialStatusFilter={tasksInitialStatusFilter}
@@ -1269,9 +1386,9 @@ export default function App() {
 
             {activeSection === 'projects' && !selectedProject && (
               <ProjectsView
-                projects={projects}
+                projects={sortedProjects}
                 members={members}
-                tasks={tasks}
+                tasks={sortedTasks}
                 canEdit={canEditWork}
                 canDelete={isAdmin}
                 onCreateProject={() =>
@@ -1288,9 +1405,9 @@ export default function App() {
             {activeSection === 'projects' && selectedProject && (
               <ProjectWorkspaceView
                 project={selectedProject}
-                projects={projects}
+                projects={sortedProjects}
                 members={members}
-                tasks={tasks}
+                tasks={sortedTasks}
                 canEdit={canEditWork}
                 canDelete={isAdmin}
                 onBack={() => setSelectedProjectId(null)}
@@ -1315,8 +1432,8 @@ export default function App() {
             {activeSection === 'team' && (
               <TeamView
                 members={members}
-                projects={projects}
-                tasks={tasks}
+                projects={sortedProjects}
+                tasks={sortedTasks}
                 canManageTeam={isAdmin}
                 onAddMember={() => setMemberModalState({ open: true, member: null })}
                 onEditMember={(member) =>
@@ -1328,10 +1445,11 @@ export default function App() {
               />
             )}
 
-            {activeSection === 'catalog' && isAdmin && (
+            {activeSection === 'catalog' && canEditWork && (
               <TaskCatalogView
-                projects={projects}
+                projects={sortedProjects}
                 templates={taskCatalog}
+                isAdmin={isAdmin}
                 needsSyncCount={(() => {
                   const pMap = new Map<string, string>();
                   projects.forEach((p) => {
@@ -1346,13 +1464,12 @@ export default function App() {
                           pMap.get(t.projectId)
                         )
                     ).length +
-                    taskCatalog.filter(
+                    projectCatalogTemplates.filter(
                       (c) =>
-                        !c.projectId ||
-                        !pMap.has(c.projectId) ||
+                        !pMap.has(c.projectId || '') ||
                         !isTaskCodeMatchingProject(
                           c.code,
-                          pMap.get(c.projectId)
+                          pMap.get(c.projectId || '')
                         )
                     ).length
                   );
@@ -1369,6 +1486,13 @@ export default function App() {
                 }
                 onDeleteTemplate={handleRequestDeleteTaskTemplate}
                 onAssignFromTemplate={handleAssignFromTemplate}
+                onApplyMasterToProject={(project) =>
+                  setApplyTemplatesModalState({
+                    open: true,
+                    targetProject: project || null,
+                  })
+                }
+                onBootstrapMasterDefaults={handleBootstrapMasterDefaults}
                 onBackfillTaskCodes={handleBackfillTaskCodes}
               />
             )}
@@ -1392,13 +1516,14 @@ export default function App() {
       <TaskModal
         open={taskModalState.open}
         task={taskModalState.task}
-        projects={projects}
+        projects={sortedProjects}
         members={members}
-        tasks={tasks}
-        taskTemplates={taskCatalog}
+        tasks={sortedTasks}
+        taskTemplates={projectCatalogTemplates}
         defaultProjectId={taskModalState.defaultProjectId}
         defaultStatus={taskModalState.defaultStatus}
         defaultTaskCode={taskModalState.defaultTaskCode}
+        defaultDossierCode={taskModalState.defaultDossierCode}
         defaultTitle={taskModalState.defaultTitle}
         defaultNotes={taskModalState.defaultNotes}
         readOnly={!canEditWork}
@@ -1415,18 +1540,32 @@ export default function App() {
       <TaskTemplateModal
         open={templateModalState.open}
         template={templateModalState.template}
-        projects={projects}
+        projects={sortedProjects}
         existingTemplates={taskCatalog}
         defaultProjectId={templateModalState.defaultProjectId}
+        allowMasterOption={isAdmin}
         onClose={() => setTemplateModalState({ open: false, template: null })}
         onSave={handleSaveTaskTemplate}
+      />
+
+      <ApplyTemplatesModal
+        open={applyTemplatesModalState.open}
+        targetProject={applyTemplatesModalState.targetProject}
+        projects={sortedProjects}
+        masterTemplates={masterTemplates}
+        existingTemplates={projectCatalogTemplates}
+        onClose={() =>
+          setApplyTemplatesModalState({ open: false, targetProject: null })
+        }
+        onApply={handleApplyTemplatesToExistingProject}
       />
 
       <ProjectModal
         open={projectModalState.open}
         project={projectModalState.project}
         members={members}
-        existingProjects={projects}
+        existingProjects={sortedProjects}
+        masterTemplates={masterTemplates}
         onClose={() => setProjectModalState({ open: false, project: null })}
         onSave={handleSaveProject}
       />

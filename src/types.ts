@@ -32,11 +32,13 @@ export interface Project {
   createdBy?: string;
   createdByName?: string;
   createdAt?: string;
+  updatedAt?: string;
 }
 
 export interface Task {
   id: string;
   taskCode?: string;
+  dossierCode?: string;
   title: string;
   projectId: string;
   assigneeId: string;
@@ -47,12 +49,14 @@ export interface Task {
   createdBy?: string;
   createdByName?: string;
   createdAt?: string;
+  updatedAt?: string;
 }
 
 export interface TaskTemplate {
   id: string;
-  projectId: string;
+  projectId?: string;
   code: string;
+  dossierCode?: string;
   title: string;
   notes: string;
   createdAt?: string;

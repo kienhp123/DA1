@@ -13,7 +13,11 @@ import {
   writeBatch,
   type Unsubscribe,
 } from 'firebase/firestore';
-import { SAMPLE_DATA, SAMPLE_TASK_CATALOG } from '../sampleData';
+import {
+  DEFAULT_MASTER_TEMPLATES,
+  SAMPLE_DATA,
+  SAMPLE_TASK_CATALOG,
+} from '../sampleData';
 import {
   AuthUser,
   Member,
@@ -31,7 +35,9 @@ import {
   OperationType,
 } from '../firebase';
 import {
+  formatProjectTaskCode,
   generateId,
+  getTodayISO,
   inferLogicalTaskCode,
   inferProjectCode,
   isTaskCodeMatchingProject,
@@ -226,17 +232,44 @@ export function subscribeMembers(
   );
 }
 
+function extractTimestampISO(
+  value: unknown,
+  hasPendingWrites: boolean,
+  fallbackIso?: string
+): string | undefined {
+  if (
+    value &&
+    typeof value === 'object' &&
+    typeof (value as { toDate?: () => Date }).toDate === 'function'
+  ) {
+    return (value as { toDate: () => Date }).toDate().toISOString();
+  }
+  if (hasPendingWrites) {
+    return new Date().toISOString();
+  }
+  return fallbackIso;
+}
+
 export function subscribeProjects(
   onData: (projects: Project[]) => void,
   onError?: (err: Error) => void
 ): Unsubscribe {
   const path = 'projects';
-  const q = query(collection(db, path), orderBy('createdAt', 'asc'));
+  const q = query(collection(db, path), orderBy('createdAt', 'desc'));
   return onSnapshot(
     q,
     (snapshot) => {
       const list: Project[] = snapshot.docs.map((d) => {
         const data = d.data();
+        const createdAt = extractTimestampISO(
+          data.createdAt,
+          d.metadata.hasPendingWrites
+        );
+        const updatedAt = extractTimestampISO(
+          data.updatedAt,
+          d.metadata.hasPendingWrites,
+          createdAt
+        );
         return {
           id: d.id,
           code: data.code ? String(data.code) : undefined,
@@ -249,10 +282,8 @@ export function subscribeProjects(
           createdByName: data.createdByName
             ? String(data.createdByName)
             : undefined,
-          createdAt:
-            typeof data.createdAt?.toDate === 'function'
-              ? data.createdAt.toDate().toISOString()
-              : undefined,
+          createdAt,
+          updatedAt,
         };
       });
       onData(list);
@@ -279,9 +310,19 @@ export function subscribeTasks(
     (snapshot) => {
       const list: Task[] = snapshot.docs.map((d) => {
         const data = d.data();
+        const createdAt = extractTimestampISO(
+          data.createdAt,
+          d.metadata.hasPendingWrites
+        );
+        const updatedAt = extractTimestampISO(
+          data.updatedAt,
+          d.metadata.hasPendingWrites,
+          createdAt
+        );
         return {
           id: d.id,
           taskCode: data.taskCode ? String(data.taskCode) : undefined,
+          dossierCode: data.dossierCode ? String(data.dossierCode) : undefined,
           title: String(data.title || ''),
           projectId: String(data.projectId || ''),
           assigneeId: String(data.assigneeId || ''),
@@ -293,10 +334,8 @@ export function subscribeTasks(
           createdByName: data.createdByName
             ? String(data.createdByName)
             : undefined,
-          createdAt:
-            typeof data.createdAt?.toDate === 'function'
-              ? data.createdAt.toDate().toISOString()
-              : undefined,
+          createdAt,
+          updatedAt,
         };
       });
       onData(list);
@@ -421,8 +460,10 @@ export async function writeWorkspaceToFirestore(
         const cleanCode = isTaskCodeMatchingProject(t.taskCode, projCode)
           ? trimStr(t.taskCode || '', 40).toUpperCase()
           : inferLogicalTaskCode(t.title, usedCodes, projCode);
+        const cleanDossierCode = trimStr(t.dossierCode || '', 60);
         batch2.set(doc(db, 'tasks', t.id), {
           taskCode: cleanCode,
+          ...(cleanDossierCode ? { dossierCode: cleanDossierCode } : {}),
           title: trimStr(t.title, 240),
           projectId: trimStr(t.projectId, 128),
           assigneeId: trimStr(t.assigneeId, 128),
@@ -455,9 +496,11 @@ export async function createTaskDoc(
   const path = `tasks/${id}`;
   const cleanActorName = trimStr(createdByName || '', 120);
   const cleanCode = trimStr(payload.taskCode || '', 40).toUpperCase();
+  const cleanDossierCode = trimStr(payload.dossierCode || '', 60);
   try {
     await setDoc(doc(db, 'tasks', id), {
       ...(cleanCode ? { taskCode: cleanCode } : {}),
+      ...(cleanDossierCode ? { dossierCode: cleanDossierCode } : {}),
       title: trimStr(payload.title, 240),
       projectId: trimStr(payload.projectId, 128),
       assigneeId: trimStr(payload.assigneeId, 128),
@@ -482,9 +525,11 @@ export async function updateTaskDoc(
 ): Promise<void> {
   const path = `tasks/${taskId}`;
   const cleanCode = trimStr(payload.taskCode || '', 40).toUpperCase();
+  const cleanDossierCode = trimStr(payload.dossierCode || '', 60);
   try {
     await updateDoc(doc(db, 'tasks', taskId), {
       taskCode: cleanCode,
+      dossierCode: cleanDossierCode,
       title: trimStr(payload.title, 240),
       projectId: trimStr(payload.projectId, 128),
       assigneeId: trimStr(payload.assigneeId, 128),
@@ -523,17 +568,29 @@ export async function deleteTaskDoc(taskId: string): Promise<void> {
   }
 }
 
+export interface CreateProjectTemplateOption {
+  code: string;
+  dossierCode?: string;
+  title: string;
+  notes: string;
+}
+
 export async function createProjectDoc(
   uid: string,
   payload: Omit<Project, 'id'>,
-  createdByName?: string
+  createdByName?: string,
+  options?: {
+    templates?: CreateProjectTemplateOption[];
+    createInitialTasks?: boolean;
+  }
 ): Promise<string> {
   const id = generateId('proj');
   const path = `projects/${id}`;
   const cleanActorName = trimStr(createdByName || '', 120);
   const cleanCode = normalizeCodeSegment(payload.code || '', 30);
   try {
-    await setDoc(doc(db, 'projects', id), {
+    const batch1 = writeBatch(db);
+    batch1.set(doc(db, 'projects', id), {
       ...(cleanCode ? { code: cleanCode } : {}),
       name: trimStr(payload.name, 200),
       description: trimStr(payload.description, 1500),
@@ -545,6 +602,73 @@ export async function createProjectDoc(
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
+
+    const selectedTemplates = options?.templates || [];
+    const generatedCodes: string[] = [];
+    const usedCodes = new Set<string>();
+    const safeSlug =
+      (cleanCode || id)
+        .toLowerCase()
+        .replace(/[^a-z0-9_-]/g, '-')
+        .replace(/-+/g, '-')
+        .slice(0, 24) || 'proj';
+
+    if (selectedTemplates.length > 0) {
+      selectedTemplates.forEach((tpl, idx) => {
+        const tplCode = formatProjectTaskCode(
+          cleanCode,
+          tpl.code,
+          idx + 1,
+          usedCodes
+        );
+        const cleanDossierCode = trimStr(tpl.dossierCode || '', 60);
+        generatedCodes.push(tplCode);
+        const tplId = `tpl-${safeSlug}-${Date.now().toString(36)}-${idx + 1}`;
+        batch1.set(doc(db, 'taskCatalog', tplId), {
+          projectId: id,
+          code: tplCode,
+          ...(cleanDossierCode ? { dossierCode: cleanDossierCode } : {}),
+          title: trimStr(tpl.title, 240),
+          notes: trimStr(tpl.notes, 2000),
+          createdBy: uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      });
+    }
+
+    await batch1.commit();
+
+    if (selectedTemplates.length > 0 && options?.createInitialTasks) {
+      const batch2 = writeBatch(db);
+      selectedTemplates.forEach((tpl, idx) => {
+        const tplCode =
+          generatedCodes[idx] ||
+          formatProjectTaskCode(cleanCode, tpl.code, idx + 1);
+        const cleanDossierCode = trimStr(tpl.dossierCode || '', 60);
+        const taskId = generateId('task');
+        batch2.set(doc(db, 'tasks', taskId), {
+          taskCode: tplCode,
+          ...(cleanDossierCode ? { dossierCode: cleanDossierCode } : {}),
+          title: trimStr(tpl.title, 240),
+          projectId: id,
+          assigneeId: trimStr(payload.managerId, 80) || '',
+          priority: 'Trung bình',
+          status: 'Cần làm',
+          dueDate: trimStr(
+            payload.endDate || payload.startDate || getTodayISO(),
+            20
+          ),
+          notes: trimStr(tpl.notes, 2000),
+          createdBy: uid,
+          ...(cleanActorName ? { createdByName: cleanActorName } : {}),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      });
+      await batch2.commit();
+    }
+
     return id;
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
@@ -688,6 +812,7 @@ export function subscribeTaskCatalog(
           id: d.id,
           projectId: String(data.projectId || ''),
           code: String(data.code || ''),
+          dossierCode: data.dossierCode ? String(data.dossierCode) : undefined,
           title: String(data.title || ''),
           notes: String(data.notes || ''),
           createdAt:
@@ -715,10 +840,12 @@ export async function createTaskTemplateDoc(
 ): Promise<string> {
   const id = generateId('tpl');
   const path = `taskCatalog/${id}`;
+  const cleanDossierCode = trimStr(payload.dossierCode || '', 60);
   try {
     await setDoc(doc(db, 'taskCatalog', id), {
-      projectId: trimStr(payload.projectId, 128),
+      projectId: trimStr(payload.projectId || '', 128),
       code: trimStr(payload.code, 40).toUpperCase(),
+      ...(cleanDossierCode ? { dossierCode: cleanDossierCode } : {}),
       title: trimStr(payload.title, 240),
       notes: trimStr(payload.notes, 2000),
       createdBy: uid,
@@ -738,8 +865,9 @@ export async function updateTaskTemplateDoc(
   const path = `taskCatalog/${templateId}`;
   try {
     await updateDoc(doc(db, 'taskCatalog', templateId), {
-      projectId: trimStr(payload.projectId, 128),
+      projectId: trimStr(payload.projectId || '', 128),
       code: trimStr(payload.code, 40).toUpperCase(),
+      dossierCode: trimStr(payload.dossierCode || '', 60),
       title: trimStr(payload.title, 240),
       notes: trimStr(payload.notes, 2000),
       updatedAt: serverTimestamp(),
@@ -755,6 +883,132 @@ export async function deleteTaskTemplateDoc(templateId: string): Promise<void> {
     await deleteDoc(doc(db, 'taskCatalog', templateId));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function bootstrapMasterTemplatesIfEmpty(
+  uid: string
+): Promise<number> {
+  try {
+    const snap = await getDocs(collection(db, 'taskCatalog'));
+    const masterItems = snap.docs.filter((d) => {
+      const data = d.data();
+      return !data.projectId || String(data.projectId).trim() === '';
+    });
+
+    if (masterItems.length > 0) {
+      return 0;
+    }
+
+    const batch = writeBatch(db);
+    DEFAULT_MASTER_TEMPLATES.forEach((tpl, idx) => {
+      const id = `tpl-master-${String(idx + 1).padStart(2, '0')}`;
+      batch.set(doc(db, 'taskCatalog', id), {
+        projectId: '',
+        code: trimStr(tpl.code, 40).toUpperCase(),
+        title: trimStr(tpl.title, 240),
+        notes: trimStr(tpl.notes, 2000),
+        createdBy: uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    });
+
+    await batch.commit();
+    return DEFAULT_MASTER_TEMPLATES.length;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'taskCatalog');
+  }
+}
+
+export async function applyMasterTemplatesToProject(
+  uid: string,
+  project: Project,
+  selectedTemplates: CreateProjectTemplateOption[],
+  existingProjectTemplates: TaskTemplate[],
+  existingProjectTasks: Task[],
+  createInitialTasks = true,
+  createdByName?: string
+): Promise<number> {
+  if (selectedTemplates.length === 0) return 0;
+
+  const cleanCode = normalizeCodeSegment(project.code || '', 30);
+  const usedCodes = new Set<string>();
+  existingProjectTemplates.forEach((t) => {
+    if (t.code) usedCodes.add(t.code.trim().toUpperCase());
+  });
+  existingProjectTasks.forEach((t) => {
+    if (t.taskCode) usedCodes.add(t.taskCode.trim().toUpperCase());
+  });
+
+  try {
+    const cleanActorName = trimStr(createdByName || '', 120);
+    const batch1 = writeBatch(db);
+    const generatedCodes: string[] = [];
+    const safeSlug =
+      (cleanCode || project.id)
+        .toLowerCase()
+        .replace(/[^a-z0-9_-]/g, '-')
+        .replace(/-+/g, '-')
+        .slice(0, 24) || 'proj';
+
+    selectedTemplates.forEach((tpl, idx) => {
+      const tplCode = formatProjectTaskCode(
+        cleanCode,
+        tpl.code,
+        idx + 1,
+        usedCodes
+      );
+      const cleanDossierCode = trimStr(tpl.dossierCode || '', 60);
+      generatedCodes.push(tplCode);
+      const tplId = `tpl-${safeSlug}-${Date.now().toString(36)}-${idx + 1}`;
+      batch1.set(doc(db, 'taskCatalog', tplId), {
+        projectId: project.id,
+        code: tplCode,
+        ...(cleanDossierCode ? { dossierCode: cleanDossierCode } : {}),
+        title: trimStr(tpl.title, 240),
+        notes: trimStr(tpl.notes, 2000),
+        createdBy: uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    });
+
+    await batch1.commit();
+
+    if (createInitialTasks) {
+      const batch2 = writeBatch(db);
+      selectedTemplates.forEach((tpl, idx) => {
+        const tplCode =
+          generatedCodes[idx] ||
+          formatProjectTaskCode(cleanCode, tpl.code, idx + 1);
+        const cleanDossierCode = trimStr(tpl.dossierCode || '', 60);
+        const taskId = generateId('task');
+        batch2.set(doc(db, 'tasks', taskId), {
+          taskCode: tplCode,
+          ...(cleanDossierCode ? { dossierCode: cleanDossierCode } : {}),
+          title: trimStr(tpl.title, 240),
+          projectId: project.id,
+          assigneeId: trimStr(project.managerId, 80) || '',
+          priority: 'Trung bình',
+          status: 'Cần làm',
+          dueDate: trimStr(
+            project.endDate || project.startDate || getTodayISO(),
+            20
+          ),
+          notes: trimStr(tpl.notes, 2000),
+          createdBy: uid,
+          ...(cleanActorName ? { createdByName: cleanActorName } : {}),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      });
+      await batch2.commit();
+    }
+
+    return selectedTemplates.length;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'taskCatalog');
   }
 }
 
@@ -829,9 +1083,14 @@ export async function syncCatalogAndTaskCodes(
       });
     });
 
-    // 3. Ensure taskCatalog entries are partitioned by projectId and use project-prefixed codes
+    // 3. Ensure project-scoped taskCatalog entries use project-prefixed codes (skip shared master templates where projectId == '')
     const catalogSnap = await getDocs(collection(db, 'taskCatalog'));
-    if (catalogSnap.empty) {
+    const projectCatalogDocs = catalogSnap.docs.filter((d) => {
+      const pid = String(d.data().projectId || '').trim();
+      return pid !== '';
+    });
+
+    if (projectCatalogDocs.length === 0) {
       const entries =
         currentTasks.length > 0
           ? currentTasks.map((t) => ({
@@ -863,7 +1122,7 @@ export async function syncCatalogAndTaskCodes(
       });
     } else {
       const usedCatalogCodes = new Set<string>();
-      catalogSnap.docs.forEach((d) => {
+      projectCatalogDocs.forEach((d) => {
         const data = d.data();
         const pid = String(data.projectId || '');
         const code = String(data.code || '').trim().toUpperCase();
@@ -873,7 +1132,7 @@ export async function syncCatalogAndTaskCodes(
         }
       });
 
-      catalogSnap.docs.forEach((d) => {
+      projectCatalogDocs.forEach((d) => {
         const data = d.data();
         const existingPid = String(data.projectId || '');
         const existingCode = String(data.code || '').trim().toUpperCase();

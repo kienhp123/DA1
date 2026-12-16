@@ -11,7 +11,9 @@ import { Member, Project, Task } from '../types';
 import {
   calculateProjectProgress,
   formatDateVN,
+  isProjectOverdue,
   isTaskOverdue,
+  sortProjectsOverdueAndRecency,
 } from '../utils/formatters';
 import { Avatar } from './Avatar';
 
@@ -48,14 +50,16 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
 
   const filteredProjects = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return projects;
-    return projects.filter(
-      (p) =>
-        (p.code || '').toLowerCase().includes(q) ||
-        p.name.toLowerCase().includes(q) ||
-        p.description.toLowerCase().includes(q)
-    );
-  }, [projects, searchQuery]);
+    const list = !q
+      ? projects
+      : projects.filter(
+          (p) =>
+            (p.code || '').toLowerCase().includes(q) ||
+            p.name.toLowerCase().includes(q) ||
+            p.description.toLowerCase().includes(q)
+        );
+    return sortProjectsOverdueAndRecency(list, tasks);
+  }, [projects, tasks, searchQuery]);
 
   return (
     <div className="space-y-6">
@@ -121,6 +125,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
               tasks
             );
             const overdueCount = projTasks.filter((t) => isTaskOverdue(t)).length;
+            const projectOverdue = isProjectOverdue(project, tasks);
 
             // Unique participants in this project
             const participantIds = Array.from(
@@ -245,11 +250,15 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                           +{participantIds.length - 4}
                         </span>
                       )}
-                      {overdueCount > 0 && (
+                      {overdueCount > 0 ? (
                         <span className="ml-1 text-[11px] font-semibold text-rose-700 tabular-nums">
                           · {overdueCount} quá hạn
                         </span>
-                      )}
+                      ) : projectOverdue ? (
+                        <span className="ml-1 text-[11px] font-semibold text-rose-700">
+                          · Quá hạn
+                        </span>
+                      ) : null}
                     </div>
 
                     <span className="inline-flex items-center gap-1 text-xs font-medium text-blue-600 group-hover:text-blue-700">

@@ -25,6 +25,8 @@ import {
   isTaskOverdue,
   matchesMonthFilter,
   PRIORITIES,
+  sortProjectsOverdueAndRecency,
+  sortTasksOverdueAndRecency,
   TASK_STATUSES,
 } from '../utils/formatters';
 import { exportMemberPlanPdf } from '../utils/pdfExport';
@@ -110,7 +112,7 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
 
   const filteredTasks = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return tasks.filter((t) => {
+    const list = tasks.filter((t) => {
       if (!matchesMonthFilter(t, monthFilter)) return false;
       if (effectiveProjectFilter !== 'all' && t.projectId !== effectiveProjectFilter)
         return false;
@@ -119,12 +121,14 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
       if (statusFilter !== 'all' && t.status !== statusFilter) return false;
       if (q) {
         const matchCode = (t.taskCode || '').toLowerCase().includes(q);
+        const matchDossier = (t.dossierCode || '').toLowerCase().includes(q);
         const matchTitle = t.title.toLowerCase().includes(q);
         const matchNotes = t.notes.toLowerCase().includes(q);
-        if (!matchCode && !matchTitle && !matchNotes) return false;
+        if (!matchCode && !matchDossier && !matchTitle && !matchNotes) return false;
       }
       return true;
     });
+    return sortTasksOverdueAndRecency(list);
   }, [
     tasks,
     monthFilter,
@@ -202,11 +206,12 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
     }
 
     if (groupBy === 'project') {
-      const targetProjects = lockedProjectId
+      const rawProjects = lockedProjectId
         ? projects.filter((p) => p.id === lockedProjectId)
         : effectiveProjectFilter !== 'all'
         ? projects.filter((p) => p.id === effectiveProjectFilter)
         : projects;
+      const targetProjects = sortProjectsOverdueAndRecency(rawProjects, tasks);
 
       const sections: GroupedSection[] = targetProjects
         .map((proj): GroupedSection => {
@@ -432,7 +437,7 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Tìm mã ID, tên công việc, ghi chú..."
+                placeholder="Tìm mã ID, mã hồ sơ, tên công việc, ghi chú..."
                 className="h-9 w-full rounded-lg border border-slate-200 bg-slate-50 pl-9 pr-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:bg-white focus:outline-none"
               />
             </div>
@@ -628,15 +633,24 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
                             <PriorityLabel priority={task.priority} />
                           </div>
 
-                          {/* Task Code + Title */}
-                          {task.taskCode && (
-                            <span className="mt-1.5 inline-flex items-center rounded border border-blue-200 bg-blue-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-blue-700">
-                              {task.taskCode}
-                            </span>
+                          {/* Task Code + Dossier Code + Title */}
+                          {(task.taskCode || task.dossierCode) && (
+                            <div className="mt-1.5 flex flex-wrap items-center gap-1">
+                              {task.taskCode && (
+                                <span className="inline-flex items-center rounded border border-blue-200 bg-blue-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-blue-700">
+                                  {task.taskCode}
+                                </span>
+                              )}
+                              {task.dossierCode && (
+                                <span className="inline-flex items-center rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono text-[10px] font-medium text-slate-600">
+                                  HS: {task.dossierCode}
+                                </span>
+                              )}
+                            </div>
                           )}
                           <h4
                             className={`${
-                              task.taskCode ? 'mt-1' : 'mt-1.5'
+                              task.taskCode || task.dossierCode ? 'mt-1' : 'mt-1.5'
                             } text-sm font-semibold text-slate-900 group-hover:text-blue-700 leading-snug`}
                           >
                             {task.title}
@@ -826,6 +840,7 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
                       <thead>
                         <tr className="border-b border-slate-200 text-[11px] font-medium text-slate-500">
                           <th className="py-2 pl-5 pr-3">Tên công việc &amp; Ghi chú</th>
+                          <th className="py-2 px-3 whitespace-nowrap">Mã hồ sơ</th>
                           {groupBy !== 'project' && !lockedProjectId && (
                             <th className="py-2 px-3">Dự án</th>
                           )}
@@ -862,6 +877,16 @@ export const TasksWorkspace: React.FC<TasksWorkspaceProps> = ({
                                   <div className="text-xs text-slate-500 truncate mt-0.5">
                                     {task.notes}
                                   </div>
+                                )}
+                              </td>
+
+                              <td className="py-3 px-3 whitespace-nowrap">
+                                {task.dossierCode ? (
+                                  <span className="inline-flex items-center rounded border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-[11px] font-medium text-slate-700">
+                                    {task.dossierCode}
+                                  </span>
+                                ) : (
+                                  <span className="text-xs text-slate-400">—</span>
                                 )}
                               </td>
 

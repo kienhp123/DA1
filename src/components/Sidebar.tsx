@@ -14,7 +14,11 @@ import {
   X,
 } from 'lucide-react';
 import { AuthUser, NavSection, Project, Task, UserRole } from '../types';
-import { calculateProjectProgress } from '../utils/formatters';
+import {
+  calculateProjectProgress,
+  isProjectOverdue,
+  sortProjectsOverdueAndRecency,
+} from '../utils/formatters';
 import { Avatar } from './Avatar';
 
 interface SidebarProps {
@@ -57,24 +61,28 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const isAdmin = currentUser.role === 'admin';
 
+  const canEditWork = isAdmin || currentUser.role === 'member';
+
   const navItems: {
     id: NavSection;
     label: string;
     icon: React.FC<{ className?: string }>;
   }[] = [
     { id: 'overview', label: 'Tổng quan', icon: LayoutDashboard },
+    ...(canEditWork
+      ? [
+          {
+            id: 'catalog' as NavSection,
+            label: 'Danh mục công việc',
+            icon: BookOpen,
+          },
+        ]
+      : []),
     { id: 'tasks', label: 'Công việc', icon: CheckSquare },
     { id: 'projects', label: 'Dự án', icon: FolderKanban },
     { id: 'team', label: 'Nhân sự', icon: Users },
     ...(isAdmin
-      ? [
-          {
-            id: 'catalog' as NavSection,
-            label: 'Danh mục mã việc',
-            icon: BookOpen,
-          },
-          { id: 'accounts' as NavSection, label: 'Tài khoản', icon: ShieldCheck },
-        ]
+      ? [{ id: 'accounts' as NavSection, label: 'Tài khoản', icon: ShieldCheck }]
       : []),
   ];
 
@@ -166,8 +174,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </p>
           ) : (
             <div className="space-y-0.5">
-              {projects.map((proj) => {
+              {sortProjectsOverdueAndRecency(projects, tasks).map((proj) => {
                 const { percentage } = calculateProjectProgress(proj.id, tasks);
+                const overdue = isProjectOverdue(proj, tasks);
                 const isSelected =
                   activeSection === 'projects' && selectedProjectId === proj.id;
 
@@ -186,7 +195,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     }`}
                   >
                     <span className="truncate">{proj.name}</span>
-                    <span className="shrink-0 font-mono text-[11px] text-slate-400 tabular-nums">
+                    <span
+                      className={`shrink-0 font-mono text-[11px] tabular-nums ${
+                        overdue ? 'font-semibold text-rose-600' : 'text-slate-400'
+                      }`}
+                    >
                       {percentage}%
                     </span>
                   </button>

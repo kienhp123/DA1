@@ -142,6 +142,10 @@
           "type": "string",
           "maxLength": 40
         },
+        "dossierCode": {
+          "type": "string",
+          "maxLength": 60
+        },
         "title": {
           "type": "string",
           "minLength": 1,
@@ -222,6 +226,10 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 40
+        },
+        "dossierCode": {
+          "type": "string",
+          "maxLength": 60
         },
         "title": {
           "type": "string",

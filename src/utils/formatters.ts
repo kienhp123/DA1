@@ -1,4 +1,4 @@
-import { Priority, Task, TaskStatus, WorkspaceData } from '../types';
+import { Priority, Project, Task, TaskStatus, WorkspaceData } from '../types';
 
 export const TASK_STATUSES: TaskStatus[] = [
   'Cần làm',
@@ -108,6 +108,138 @@ export function isDueSoon(task: Task, referenceDate = getTodayISO()): boolean {
   const due = new Date(`${task.dueDate}T00:00:00`);
   const diffDays = Math.round((due.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
   return diffDays >= 0 && diffDays <= 3;
+}
+
+export function getActivityTimestampMs(item: {
+  updatedAt?: string;
+  createdAt?: string;
+}): number {
+  const updatedMs = item.updatedAt ? Date.parse(item.updatedAt) : Number.NaN;
+  const createdMs = item.createdAt ? Date.parse(item.createdAt) : Number.NaN;
+  const validUpdated = Number.isFinite(updatedMs) ? updatedMs : 0;
+  const validCreated = Number.isFinite(createdMs) ? createdMs : 0;
+  return Math.max(validUpdated, validCreated);
+}
+
+export function isProjectOverdue(
+  project: Project,
+  tasks: Task[],
+  referenceDate = getTodayISO()
+): boolean {
+  const projTasks = tasks.filter((t) => t.projectId === project.id);
+  if (projTasks.some((t) => isTaskOverdue(t, referenceDate))) {
+    return true;
+  }
+  if (!project.endDate || project.endDate >= referenceDate) {
+    return false;
+  }
+  if (projTasks.length === 0) {
+    return true;
+  }
+  return projTasks.some((t) => t.status !== 'Hoàn thành');
+}
+
+export function sortTasksOverdueAndRecency(
+  tasks: Task[],
+  referenceDate = getTodayISO()
+): Task[] {
+  return [...tasks].sort((a, b) => {
+    const aTier =
+      a.status === 'Hoàn thành'
+        ? 2
+        : isTaskOverdue(a, referenceDate)
+        ? 0
+        : 1;
+    const bTier =
+      b.status === 'Hoàn thành'
+        ? 2
+        : isTaskOverdue(b, referenceDate)
+        ? 0
+        : 1;
+    if (aTier !== bTier) return aTier - bTier;
+
+    const activityDiff = getActivityTimestampMs(b) - getActivityTimestampMs(a);
+    if (activityDiff !== 0) return activityDiff;
+
+    const dueDiff = (a.dueDate || '9999-12-31').localeCompare(
+      b.dueDate || '9999-12-31'
+    );
+    if (dueDiff !== 0) return dueDiff;
+
+    return a.title.localeCompare(b.title, 'vi');
+  });
+}
+
+export function sortProjectsOverdueAndRecency(
+  projects: Project[],
+  tasks: Task[],
+  referenceDate = getTodayISO()
+): Project[] {
+  const statsByProject = new Map<
+    string,
+    {
+      overdueCount: number;
+      total: number;
+      completed: number;
+      latestTaskActivity: number;
+    }
+  >();
+
+  tasks.forEach((t) => {
+    const cur = statsByProject.get(t.projectId) || {
+      overdueCount: 0,
+      total: 0,
+      completed: 0,
+      latestTaskActivity: 0,
+    };
+    cur.total += 1;
+    if (t.status === 'Hoàn thành') cur.completed += 1;
+    if (isTaskOverdue(t, referenceDate)) cur.overdueCount += 1;
+    const act = getActivityTimestampMs(t);
+    if (act > cur.latestTaskActivity) cur.latestTaskActivity = act;
+    statsByProject.set(t.projectId, cur);
+  });
+
+  const getTierAndMeta = (proj: Project) => {
+    const stat = statsByProject.get(proj.id) || {
+      overdueCount: 0,
+      total: 0,
+      completed: 0,
+      latestTaskActivity: 0,
+    };
+    const isCompleted = stat.total > 0 && stat.completed === stat.total;
+    const pastDeadline =
+      Boolean(proj.endDate) &&
+      proj.endDate < referenceDate &&
+      !isCompleted;
+    const overdue = stat.overdueCount > 0 || pastDeadline;
+    const tier = overdue ? 0 : isCompleted ? 2 : 1;
+    const activity = Math.max(
+      getActivityTimestampMs(proj),
+      stat.latestTaskActivity
+    );
+    return { tier, overdueCount: stat.overdueCount, activity };
+  };
+
+  return [...projects].sort((a, b) => {
+    const ma = getTierAndMeta(a);
+    const mb = getTierAndMeta(b);
+    if (ma.tier !== mb.tier) return ma.tier - mb.tier;
+
+    const activityDiff = mb.activity - ma.activity;
+    if (activityDiff !== 0) return activityDiff;
+
+    if (ma.overdueCount !== mb.overdueCount) {
+      return mb.overdueCount - ma.overdueCount;
+    }
+
+    const endDiff = (a.endDate || '9999-12-31').localeCompare(
+      b.endDate || '9999-12-31'
+    );
+    if (endDiff !== 0) return endDiff;
+
+    return a.name.localeCompare(b.name, 'vi');
+  });
 }
 
 export function calculateProjectProgress(projectId: string, tasks: Task[]): {
@@ -318,6 +450,46 @@ export function inferLogicalTaskCode(
   return fallback;
 }
 
+export function formatProjectTaskCode(
+  projectCode: string | undefined,
+  templateCode: string | undefined,
+  fallbackIndex = 1,
+  usedCodes?: Set<string>
+): string {
+  const cleanProj = normalizeCodeSegment(projectCode || '', 26);
+  const rawTpl = normalizeCodeSegment(templateCode || '', 16);
+  const suffix = rawTpl || String(fallbackIndex).padStart(2, '0');
+
+  let base = '';
+  if (!cleanProj) {
+    base = suffix.slice(0, 40);
+  } else if (suffix.startsWith(`${cleanProj}-`)) {
+    base = suffix.slice(0, 40);
+  } else {
+    base = `${cleanProj}-${suffix}`.slice(0, 40);
+  }
+
+  if (!usedCodes) return base;
+
+  if (!usedCodes.has(base)) {
+    usedCodes.add(base);
+    return base;
+  }
+
+  let seq = 2;
+  while (seq < 999) {
+    const candidate = `${base.slice(0, 35)}-${seq}`;
+    if (!usedCodes.has(candidate)) {
+      usedCodes.add(candidate);
+      return candidate;
+    }
+    seq += 1;
+  }
+  const fallback = `${base.slice(0, 34)}-${Date.now().toString(36).slice(-4).toUpperCase()}`;
+  usedCodes.add(fallback);
+  return fallback;
+}
+
 export function validateWorkspaceImport(raw: unknown): {
   valid: boolean;
   data?: WorkspaceData;
@@ -390,6 +562,7 @@ export function validateWorkspaceImport(raw: unknown): {
       tasks: candidate.tasks.map((t) => ({
         ...t,
         taskCode: typeof t.taskCode === 'string' ? t.taskCode.trim().toUpperCase().slice(0, 40) : '',
+        dossierCode: typeof t.dossierCode === 'string' ? t.dossierCode.trim().slice(0, 60) : '',
         assigneeId: t.assigneeId || '',
         dueDate: t.dueDate || '',
         notes: t.notes || '',

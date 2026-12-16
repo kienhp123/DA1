@@ -213,3 +213,62 @@ export const SAMPLE_TASK_CATALOG: Omit<TaskTemplate, 'id' | 'createdAt'>[] =
     title: t.title,
     notes: t.notes,
   }));
+
+export const DEFAULT_MASTER_TEMPLATES: Omit<TaskTemplate, 'id' | 'createdAt'>[] = [
+  {
+    projectId: '',
+    code: '01',
+    title: 'Thiết kế cơ sở & Thuyết minh kỹ thuật tổng quát',
+    notes:
+      'Lập bản vẽ bố trí chung sơ bộ, thuyết minh các đặc tính kỹ thuật cơ bản và trang thiết bị tàu.',
+  },
+  {
+    projectId: '',
+    code: '02',
+    title: 'Mô hình số 3D & Tính toán thủy động lực học, sức cản',
+    notes:
+      'Phân tích đường hình thủy động lực học, tính toán sức cản vỏ tàu và công suất máy chính.',
+  },
+  {
+    projectId: '',
+    code: '03',
+    title: 'Tính toán ổn định nguyên vẹn & Ổn định sự cố, dung tích',
+    notes:
+      'Lập bảng dung tích các két, tính toán ổn định mọi trạng thái tải trọng theo quy chuẩn đăng kiểm.',
+  },
+  {
+    projectId: '',
+    code: '04',
+    title: 'Thiết kế kết cấu thân tàu & Bản vẽ mặt cắt sườn',
+    notes:
+      'Tính toán mô men uốn dọc, thiết kế hệ thống khung sườn, đà đáy, vách kín nước và tôn bao.',
+  },
+  {
+    projectId: '',
+    code: '05',
+    title: 'Bố trí hệ thống động lực & Buồng máy',
+    notes:
+      'Thiết kế hệ trục chân vịt, bố trí động cơ chính, tổ máy phát, hệ thống làm mát và thông gió buồng máy.',
+  },
+  {
+    projectId: '',
+    code: '06',
+    title: 'Bố trí thiết bị boong & Hệ thống lái, neo',
+    notes:
+      'Lắp đặt tời kéo neo, cột bích, cụm bánh lái thủy lực và các trang thiết bị cứu sinh, cứu hỏa.',
+  },
+  {
+    projectId: '',
+    code: '07',
+    title: 'Thiết kế hệ thống điện, tự động hóa & Thông tin hàng hải',
+    notes:
+      'Sơ đồ nguyên lý bảng điện chính, mạng phân phối chiếu sáng, hệ thống báo cháy và radar định vị.',
+  },
+  {
+    projectId: '',
+    code: '08',
+    title: 'Lập hồ sơ hoàn công & Thẩm định đăng kiểm',
+    notes:
+      'Tổng hợp hoàn thiện toàn bộ hồ sơ thiết kế kỹ thuật, giải trình và bảo vệ trước cơ quan Đăng kiểm.',
+  },
+];

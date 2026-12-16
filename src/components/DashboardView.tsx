@@ -15,8 +15,11 @@ import {
   formatDateVN,
   formatMonthVN,
   getCurrentMonthISO,
+  isProjectOverdue,
   isTaskOverdue,
   matchesMonthFilter,
+  sortProjectsOverdueAndRecency,
+  sortTasksOverdueAndRecency,
   TASK_STATUSES,
 } from '../utils/formatters';
 import {
@@ -164,23 +167,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     setFilterStatus('all');
   };
 
-  const sortedFilteredTasks = useMemo(() => {
-    const priorityRank = { Cao: 0, 'Trung bình': 1, Thấp: 2 };
-    return [...filteredTasks].sort((a, b) => {
-      const aDone = a.status === 'Hoàn thành' ? 1 : 0;
-      const bDone = b.status === 'Hoàn thành' ? 1 : 0;
-      if (aDone !== bDone) return aDone - bDone;
+  const sortedProjects = useMemo(
+    () => sortProjectsOverdueAndRecency(projects, tasks),
+    [projects, tasks]
+  );
 
-      const aOverdue = isTaskOverdue(a) ? 0 : 1;
-      const bOverdue = isTaskOverdue(b) ? 0 : 1;
-      if (aOverdue !== bOverdue) return aOverdue - bOverdue;
-
-      if (priorityRank[a.priority] !== priorityRank[b.priority]) {
-        return priorityRank[a.priority] - priorityRank[b.priority];
-      }
-      return (a.dueDate || '9999-12-31').localeCompare(b.dueDate || '9999-12-31');
-    });
-  }, [filteredTasks]);
+  const sortedFilteredTasks = useMemo(
+    () => sortTasksOverdueAndRecency(filteredTasks),
+    [filteredTasks]
+  );
 
   const handleExportMemberPdf = async (
     e: React.MouseEvent,
@@ -652,17 +647,18 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
 
           <div className="divide-y divide-slate-100 flex-1">
-            {projects.length === 0 ? (
+            {sortedProjects.length === 0 ? (
               <div className="px-5 py-10 text-center text-sm text-slate-500">
                 Chưa có dự án nào.
               </div>
             ) : (
-              projects.map((proj) => {
+              sortedProjects.map((proj) => {
                 const { total, completed, percentage } = calculateProjectProgress(
                   proj.id,
                   tasks
                 );
                 const manager = memberMap.get(proj.managerId);
+                const projectOverdue = isProjectOverdue(proj, tasks);
 
                 return (
                   <button
@@ -688,8 +684,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-500">
                       <span>QL: {manager?.name || 'Chưa phân công'}</span>
                       <span aria-hidden="true">·</span>
-                      <span className="tabular-nums">
+                      <span
+                        className={`tabular-nums ${
+                          projectOverdue ? 'font-semibold text-rose-700' : ''
+                        }`}
+                      >
                         Hạn {formatDateVN(proj.endDate)}
+                        {projectOverdue ? ' (Quá hạn)' : ''}
                       </span>
                     </div>
 
@@ -720,7 +721,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               Danh sách công việc ({periodLabel})
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              Ưu tiên hiển thị công việc quá hạn và độ ưu tiên cao lên đầu
+              Ưu tiên hiển thị việc quá hạn, mới tạo và mới cập nhật lên đầu
             </p>
           </div>
           {filterAssigneeId !== 'all' && (
@@ -776,6 +777,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50/70 text-xs font-medium text-slate-500">
                   <th className="py-2.5 pl-5 pr-3">Công việc</th>
+                  <th className="py-2.5 px-3 whitespace-nowrap">Mã hồ sơ</th>
                   <th className="py-2.5 px-3">Dự án</th>
                   <th className="py-2.5 px-3">Người thực hiện</th>
                   <th className="py-2.5 px-3">Ưu tiên</th>
@@ -808,6 +810,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                           <div className="text-xs text-slate-500 truncate mt-0.5">
                             {task.notes}
                           </div>
+                        )}
+                      </td>
+
+                      <td className="py-3 px-3 whitespace-nowrap">
+                        {task.dossierCode ? (
+                          <span className="inline-flex items-center rounded border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-[11px] font-medium text-slate-700">
+                            {task.dossierCode}
+                          </span>
+                        ) : (
+                          <span className="text-xs text-slate-400">—</span>
                         )}
                       </td>
 
